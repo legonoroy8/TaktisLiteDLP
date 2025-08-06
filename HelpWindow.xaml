@@ -8,6 +8,7 @@
         Background="Transparent"
         AllowsTransparency="True"
         WindowStyle="None"
+        MouseLeftButtonDown="Window_MouseLeftButtonDown"
         MinHeight="650" MinWidth="850">
     
     <!-- Window Resources for Button Styles -->
@@ -75,14 +76,8 @@
                 <RowDefinition Height="60"/>   <!-- Footer -->
             </Grid.RowDefinitions>
             
-            <!-- Custom Title Bar with Green Theme -->
-            <Grid Grid.Row="0">
-                <Grid.Background>
-                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                        <GradientStop Color="#FF27AE60" Offset="0"/>
-                        <GradientStop Color="#FF2ECC71" Offset="1"/>
-                    </LinearGradientBrush>
-                </Grid.Background>
+            <!-- Custom Title Bar -->
+            <Grid Grid.Row="0" Background="Transparent">
                 
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
@@ -90,28 +85,35 @@
                 </Grid.ColumnDefinitions>
                 
                 <!-- Title Section -->
-                <StackPanel Grid.Column="0" VerticalAlignment="Center" HorizontalAlignment="Center">
-                    <TextBlock Text="TAKTIS LITE DLP - HELP &amp; SUPPORT" 
-                               FontSize="24" 
-                               FontFamily="Segoe UI Semibold"
-                               Foreground="White" 
-                               FontWeight="SemiBold"
-                               HorizontalAlignment="Center"/>
-                    <TextBlock Text="Your guide to protecting sensitive data with ease" 
-                               FontSize="14" 
-                               FontFamily="Segoe UI"
-                               Foreground="#FFE8F5E8" 
-                               HorizontalAlignment="Center"
-                               Margin="0,5,0,0"/>
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="30,0,0,0">
+                    <!-- Taktis Logo -->
+                    <Border Width="35" Height="35" Margin="0,0,15,0" CornerRadius="0"
+                            VerticalAlignment="Center">
+                        <Image Source="logo.png" Width="35" Height="35"
+                               Stretch="Uniform" VerticalAlignment="Center"/>
+                    </Border>
+                    
+                    <StackPanel>
+                        <TextBlock Text="TAKTIS LITE DLP - HELP &amp; SUPPORT" 
+                                   FontSize="20" 
+                                   FontFamily="Segoe UI Semibold"
+                                   Foreground="#FF1A5A5A" 
+                                   FontWeight="SemiBold" />
+                        <TextBlock Text="Your guide to protecting sensitive data with ease" 
+                                   FontSize="11" 
+                                   FontFamily="Segoe UI"
+                                   Foreground="#FF4A7A7A" 
+                                   Margin="0,-2,0,0" />
+                    </StackPanel>
                 </StackPanel>
                 
                 <!-- Window Controls -->
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top" Margin="0,10,20,0">
                     <Button Content="─" Width="30" Height="25" FontSize="16" FontWeight="Bold"
-                            Background="Transparent" Foreground="White" BorderThickness="0"
+                            Background="Transparent" Foreground="#FF666666" BorderThickness="0"
                             Click="MinimizeWindow_Click"/>
                     <Button Content="✕" Width="30" Height="25" FontSize="14" FontWeight="Bold"
-                            Background="Transparent" Foreground="White" BorderThickness="0"
+                            Background="Transparent" Foreground="#FF666666" BorderThickness="0"
                             Click="CloseWindow_Click" Margin="5,0,0,0"/>
                 </StackPanel>
             </Grid>
@@ -423,15 +425,13 @@
                                        Margin="0,0,0,20" TextAlignment="Center"/>
                             
                             <!-- Support Links -->
-                            <UniformGrid Columns="2" HorizontalAlignment="Center" MaxWidth="400">
-                                <Button Name="EmailSupportButton" Content="📧 Support Email" 
+                            <UniformGrid Columns="3" HorizontalAlignment="Center" MaxWidth="500">
+                                <Button Name="EmailSupportButton" Content="📧 Email" 
                                         Style="{StaticResource SupportLinkStyle}" Margin="5" Click="EmailSupport_Click"/>
-                                <Button Name="WebsiteSupportButton" Content="🌐 Support Website" 
+                                <Button Name="WebsiteSupportButton" Content="🌐 Website" 
                                         Style="{StaticResource SupportLinkStyle}" Margin="5" Click="WebsiteSupport_Click"/>
-                                <Button Name="ContactSupportButton" Content="📞 Contact Support" 
+                                <Button Name="ContactSupportButton" Content="💬 Contact Support" 
                                         Style="{StaticResource SupportLinkStyle}" Margin="5" Click="ContactSupport_Click"/>
-                                <Button Name="DocumentationButton" Content="📚 Documentation" 
-                                        Style="{StaticResource SupportLinkStyle}" Margin="5" Click="Documentation_Click"/>
                             </UniformGrid>
                         </StackPanel>
                     </Border>

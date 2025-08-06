@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using Microsoft.Win32;
 using WinForms = System.Windows.Forms;
@@ -17,6 +18,7 @@ namespace TaktisLiteDLP
         // Private fields to store settings state
         private List<string> _exclusionsList = new List<string>();
         private bool _hasUnsavedChanges = false;
+        private bool _masterSwitchEnabled = true;
 
         /// <summary>
         /// Constructor - initializes the settings window
@@ -66,6 +68,15 @@ namespace TaktisLiteDLP
             }
 
             this.Close();
+        }
+
+        /// <summary>
+        /// Handle window dragging when mouse is pressed
+        /// </summary>
+        private void Window_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            if (e.ButtonState == MouseButtonState.Pressed)
+                this.DragMove();
         }
 
         #endregion
@@ -142,15 +153,23 @@ namespace TaktisLiteDLP
         /// <summary>
         /// Handle master switch toggle
         /// </summary>
-        private void MasterSwitch_Click(object sender, RoutedEventArgs e)
+        private void MasterSwitch_Click(object sender, MouseButtonEventArgs e)
         {
-            var checkBox = sender as CheckBox;
+            var toggleGrid = sender as Grid;
             
-            if (checkBox != null)
+            if (toggleGrid != null)
             {
-                if (checkBox.IsChecked == false)
+                // Toggle the state
+                _masterSwitchEnabled = !_masterSwitchEnabled;
+                
+                // Find the toggle elements
+                var background = FindName("ToggleBackground") as Border;
+                var circle = FindName("ToggleCircle") as Border;
+                var label = FindName("MasterSwitchLabel") as TextBlock;
+                
+                if (!_masterSwitchEnabled)
                 {
-                    // Disabling protection - show warning
+                    // Show confirmation dialog before disabling
                     var result = MessageBox.Show(
                         "Disabling the Master Switch will turn off all DLP protections.\n\n" +
                         "Are you sure you want to continue?",
@@ -160,20 +179,61 @@ namespace TaktisLiteDLP
 
                     if (result == MessageBoxResult.No)
                     {
-                        checkBox.IsChecked = true; // Revert
+                        _masterSwitchEnabled = true; // Revert
                         return;
                     }
-
+                    
+                    // Update toggle appearance for disabled state
+                    if (background != null)
+                        background.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#FFE74C3C"));
+                    if (circle != null)
+                        circle.HorizontalAlignment = HorizontalAlignment.Left;
+                    
+                    // Disable password prompt checkboxes
+                    DisablePasswordPromptControls();
                     UpdateStatusIndicator(false);
                 }
                 else
                 {
-                    // Enabling protection - may require password in real implementation
+                    // Update toggle appearance for enabled state
+                    if (background != null)
+                        background.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#FF27AE60"));
+                    if (circle != null)
+                        circle.HorizontalAlignment = HorizontalAlignment.Right;
+                    
+                    // Enable password prompt checkboxes
+                    EnablePasswordPromptControls();
                     UpdateStatusIndicator(true);
                 }
 
                 _hasUnsavedChanges = true;
                 UpdateApplyButtonState();
+            }
+        }
+
+        /// <summary>
+        /// Disable all password prompt controls
+        /// </summary>
+        private void DisablePasswordPromptControls()
+        {
+            var controls = new[] { CopyCheckBox, MoveCheckBox, DeleteCheckBox, UploadCheckBox, PrintCheckBox, ClipboardCheckBox };
+            foreach (var control in controls)
+            {
+                if (control != null)
+                    control.IsEnabled = false;
+            }
+        }
+
+        /// <summary>
+        /// Enable all password prompt controls
+        /// </summary>
+        private void EnablePasswordPromptControls()
+        {
+            var controls = new[] { CopyCheckBox, MoveCheckBox, DeleteCheckBox, UploadCheckBox, PrintCheckBox, ClipboardCheckBox };
+            foreach (var control in controls)
+            {
+                if (control != null)
+                    control.IsEnabled = true;
             }
         }
 
@@ -319,36 +379,60 @@ namespace TaktisLiteDLP
 
         /// <summary>
         /// Export logs to file
+        /// Phase 1: Integrated with new Logger system
         /// </summary>
-        private void ExportLogs_Click(object sender, RoutedEventArgs e)
+        private async void ExportLogs_Click(object sender, RoutedEventArgs e)
         {
-            var saveDialog = new SaveFileDialog
+            try
             {
-                Title = "Export Logs",
-                Filter = "CSV files (*.csv)|*.csv|Text files (*.txt)|*.txt|All files (*.*)|*.*",
-                DefaultExt = "csv",
-                FileName = $"TaktisLiteDLP_Logs_{DateTime.Now:yyyy-MM-dd}.csv"
-            };
+                // Get selected time period
+                var selectedIndex = LogPeriodComboBox.SelectedIndex;
+                var daysBack = selectedIndex switch
+                {
+                    0 => 7,   // 7 days
+                    1 => 30,  // 30 days
+                    2 => 90,  // 90 days
+                    _ => 7
+                };
+                
+                var saveDialog = new SaveFileDialog
+                {
+                    Title = "Export Logs",
+                    Filter = "Log Files (*.log)|*.log|Text Files (*.txt)|*.txt|All Files (*.*)|*.*",
+                    DefaultExt = "log",
+                    FileName = $"TaktisLiteDLP_Export_{DateTime.Now:yyyy-MM-dd}.log"
+                };
 
-            if (saveDialog.ShowDialog() == true)
-            {
-                try
+                if (saveDialog.ShowDialog() == true)
                 {
-                    // TODO: Implement actual log export logic
-                    System.IO.File.WriteAllText(saveDialog.FileName, "Timestamp,Action,File,Result\n");
+                    // Create temporary logger to export existing logs
+                    using var tempLogger = new Logger();
                     
-                    MessageBox.Show($"Logs exported to: {saveDialog.FileName}",
-                                  "Export Complete",
-                                  MessageBoxButton.OK,
-                                  MessageBoxImage.Information);
+                    // Export logs
+                    var success = await tempLogger.ExportLogs(saveDialog.FileName, daysBack);
+                    
+                    if (success)
+                    {
+                        MessageBox.Show($"Logs exported successfully to:\n{saveDialog.FileName}\n\nTime period: Last {daysBack} days",
+                                      "Export Complete",
+                                      MessageBoxButton.OK,
+                                      MessageBoxImage.Information);
+                    }
+                    else
+                    {
+                        MessageBox.Show("Failed to export logs. Check if the destination is writable and logs exist.",
+                                      "Export Failed",
+                                      MessageBoxButton.OK,
+                                      MessageBoxImage.Error);
+                    }
                 }
-                catch (Exception ex)
-                {
-                    MessageBox.Show($"Error exporting logs: {ex.Message}",
-                                  "Export Error",
-                                  MessageBoxButton.OK,
-                                  MessageBoxImage.Error);
-                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Error exporting logs: {ex.Message}",
+                              "Export Error",
+                              MessageBoxButton.OK,
+                              MessageBoxImage.Error);
             }
         }
 
@@ -489,7 +573,7 @@ namespace TaktisLiteDLP
         /// </summary>
         private void UpdateStatusIndicator(bool? isProtected = null)
         {
-            bool protectionActive = isProtected ?? (MasterSwitchCheckBox?.IsChecked ?? true);
+            bool protectionActive = isProtected ?? _masterSwitchEnabled;
 
             if (StatusText != null)
             {

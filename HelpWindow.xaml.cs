@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Windows;
+using System.Windows.Input;
 
 namespace TaktisLiteDLP
 {
@@ -36,6 +37,15 @@ namespace TaktisLiteDLP
             this.Close();
         }
 
+        /// <summary>
+        /// Handle window dragging when mouse is pressed
+        /// </summary>
+        private void Window_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            if (e.ButtonState == MouseButtonState.Pressed)
+                this.DragMove();
+        }
+
         #endregion
 
         #region Support Actions
@@ -54,14 +64,14 @@ namespace TaktisLiteDLP
                                $"- OS: {Environment.OSVersion}\n" +
                                $"- Date: {DateTime.Now:yyyy-MM-dd HH:mm:ss}\n\n";
 
-                var mailto = $"mailto:support@taktis.com?subject={Uri.EscapeDataString(emailSubject)}&body={Uri.EscapeDataString(emailBody)}";
+                var mailto = $"https://mail.google.com/mail/?view=cm&fs=1&to=support@taktis.in&su={Uri.EscapeDataString(emailSubject)}&body={Uri.EscapeDataString(emailBody)}";
                 
                 Process.Start(new ProcessStartInfo(mailto) { UseShellExecute = true });
             }
             catch (Exception ex)
             {
                 MessageBox.Show(
-                    $"Unable to open email client. Please send your support request manually to: support@taktis.com\n\n" +
+                    $"Unable to open Gmail. Please send your support request manually to: support@taktis.in\n\n" +
                     $"Error: {ex.Message}",
                     "Email Support",
                     MessageBoxButton.OK,
@@ -76,14 +86,14 @@ namespace TaktisLiteDLP
         {
             try
             {
-                var supportUrl = "https://www.taktis.com/support";
+                var supportUrl = "https://taktis.in";
                 Process.Start(new ProcessStartInfo(supportUrl) { UseShellExecute = true });
             }
             catch (Exception ex)
             {
                 MessageBox.Show(
                     $"Unable to open web browser. Please visit our support website manually at:\n\n" +
-                    "https://www.taktis.com/support\n\n" +
+                    "https://taktis.in\n\n" +
                     $"Error: {ex.Message}",
                     "Website Support",
                     MessageBoxButton.OK,
@@ -96,21 +106,21 @@ namespace TaktisLiteDLP
         /// </summary>
         private void ContactSupport_Click(object sender, RoutedEventArgs e)
         {
-            var contactInfo = "Taktis Support Contact Information\n\n" +
-                             "📧 Email: support@taktis.com\n" +
-                             "📞 Phone: 1-800-TAKTIS (1-800-825-8471)\n" +
-                             "🌐 Website: https://www.taktis.com/support\n" +
-                             "💬 Live Chat: Available on our website\n\n" +
-                             "Support Hours:\n" +
-                             "Monday - Friday: 8:00 AM - 6:00 PM (EST)\n" +
-                             "Saturday: 9:00 AM - 2:00 PM (EST)\n" +
-                             "Sunday: Closed\n\n" +
-                             "Emergency Support: Available 24/7 for critical issues";
-
-            MessageBox.Show(contactInfo,
-                          "Contact Support",
-                          MessageBoxButton.OK,
-                          MessageBoxImage.Information);
+            try
+            {
+                var whatsappUrl = "https://wa.me/6282299998814";
+                Process.Start(new ProcessStartInfo(whatsappUrl) { UseShellExecute = true });
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    $"Unable to open WhatsApp. Please contact us manually at:\n\n" +
+                    "WhatsApp: +62 8229 9998 814\n\n" +
+                    $"Error: {ex.Message}",
+                    "Contact Support",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+            }
         }
 
         /// <summary>

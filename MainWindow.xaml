@@ -4,10 +4,11 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Taktis Lite DLP" Height="500" Width="800"
         WindowStartupLocation="CenterScreen"
-        ResizeMode="CanMinimize"
+        ResizeMode="CanResize"
         Background="Transparent"
         AllowsTransparency="True"
-        WindowStyle="None">
+        WindowStyle="None"
+        MouseLeftButtonDown="Window_MouseLeftButtonDown">
     
     <!-- Main container with gradient background and rounded corners -->
     <Border CornerRadius="20" Padding="0" BorderThickness="1">
@@ -41,9 +42,12 @@
                 
                 <!-- Title Section -->
                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="30,0,0,0">
-                    <!-- Taktis Logo -->
-                    <Image Source="logo.png" Width="40" Height="40" Margin="0,0,15,0"
+                <!-- Taktis Logo -->
+                <Border Width="40" Height="40" Margin="0,0,15,0" CornerRadius="0"
+                        VerticalAlignment="Center">
+                    <Image Source="logo.png" Width="40" Height="40"
                            Stretch="Uniform" VerticalAlignment="Center"/>
+                </Border>
                     
                     <StackPanel>
                         <TextBlock Text="TAKTIS LITE DLP" 

@@ -8,6 +8,7 @@
         Background="Transparent"
         AllowsTransparency="True"
         WindowStyle="None"
+        MouseLeftButtonDown="Window_MouseLeftButtonDown"
         MinHeight="600" MinWidth="800"
         Loaded="Window_Loaded">
     
@@ -142,8 +143,11 @@
                 <!-- Title Section -->
                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="30,0,0,0">
                     <!-- Taktis Logo -->
-                    <Image Source="logo.png" Width="35" Height="35" Margin="0,0,15,0"
-                           Stretch="Uniform" VerticalAlignment="Center"/>
+                    <Border Width="35" Height="35" Margin="0,0,15,0" CornerRadius="0"
+                            VerticalAlignment="Center">
+                        <Image Source="logo.png" Width="35" Height="35"
+                               Stretch="Uniform" VerticalAlignment="Center"/>
+                    </Border>
                     
                     <StackPanel>
                         <TextBlock Text="TAKTIS LITE DLP - SETTINGS" 
@@ -202,12 +206,27 @@
                             <TextBlock Text="Protection Control" FontSize="18" FontWeight="SemiBold" 
                                        Foreground="#FF2C5F5F" Margin="0,0,0,15"/>
                             
-                            <!-- Master Switch -->
+                            <!-- Master Switch with Modern Toggle -->
                             <Border Background="#FFECF0F1" CornerRadius="8" Padding="15" Margin="0,0,0,15">
                                 <StackPanel Orientation="Horizontal">
-                                    <CheckBox Name="MasterSwitchCheckBox" Width="20" Height="20" Margin="0,0,15,0" 
-                                              IsChecked="True" Click="MasterSwitch_Click"/>
-                                    <TextBlock Text="Master Switch — Enable/Disable all protections (requires password to re-enable)" 
+                                    <!-- Custom Toggle Switch -->
+                                    <Grid Name="MasterSwitchToggle" Width="50" Height="26" Margin="0,0,15,0" Cursor="Hand" 
+                                          MouseLeftButtonUp="MasterSwitch_Click">
+                                        <!-- Toggle Background -->
+                                        <Border Name="ToggleBackground" CornerRadius="13" Background="#FF27AE60">
+                                            <Border.Effect>
+                                                <DropShadowEffect Color="#FF27AE60" Opacity="0.3" ShadowDepth="1" BlurRadius="3"/>
+                                            </Border.Effect>
+                                        </Border>
+                                        <!-- Toggle Circle -->
+                                        <Border Name="ToggleCircle" Width="20" Height="20" CornerRadius="10" 
+                                                Background="White" HorizontalAlignment="Right" Margin="0,3,3,3">
+                                            <Border.Effect>
+                                                <DropShadowEffect Color="Black" Opacity="0.2" ShadowDepth="1" BlurRadius="2"/>
+                                            </Border.Effect>
+                                        </Border>
+                                    </Grid>
+                                    <TextBlock Name="MasterSwitchLabel" Text="Master Switch — Enable/Disable all protections (requires password to re-enable)" 
                                                FontWeight="SemiBold" Foreground="#FF2C5F5F" VerticalAlignment="Center"/>
                                 </StackPanel>
                             </Border>
@@ -250,29 +269,27 @@
                             </StackPanel>
                             
                             <!-- Exclusions List -->
-                            <Border Background="#FFF8F9FA" CornerRadius="8" Padding="15" MaxHeight="150">
-                                <ScrollViewer VerticalScrollBarVisibility="Auto">
-                                    <StackPanel Name="ExclusionsListPanel">
-                                        <Grid Margin="0,0,0,8">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="Auto"/>
-                                            </Grid.ColumnDefinitions>
-                                            <TextBlock Text="BackupSoftware.exe" Grid.Column="0" VerticalAlignment="Center"/>
-                                            <Button Content="Remove" Grid.Column="1" Width="70" Height="25" 
-                                                    Style="{StaticResource DangerButtonStyle}" FontSize="11"/>
-                                        </Grid>
-                                        <Grid Margin="0,0,0,8">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="Auto"/>
-                                            </Grid.ColumnDefinitions>
-                                            <TextBlock Text="TrustedApp.exe" Grid.Column="0" VerticalAlignment="Center"/>
-                                            <Button Content="Remove" Grid.Column="1" Width="70" Height="25" 
-                                                    Style="{StaticResource DangerButtonStyle}" FontSize="11"/>
-                                        </Grid>
-                                    </StackPanel>
-                                </ScrollViewer>
+                            <Border Background="#FFF8F9FA" CornerRadius="8" Padding="15">
+                                <StackPanel Name="ExclusionsListPanel">
+                                    <Grid Margin="0,0,0,8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="BackupSoftware.exe" Grid.Column="0" VerticalAlignment="Center"/>
+                                        <Button Content="Remove" Grid.Column="1" Width="70" Height="25" 
+                                                Style="{StaticResource DangerButtonStyle}" FontSize="11"/>
+                                    </Grid>
+                                    <Grid Margin="0,0,0,8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="TrustedApp.exe" Grid.Column="0" VerticalAlignment="Center"/>
+                                        <Button Content="Remove" Grid.Column="1" Width="70" Height="25" 
+                                                Style="{StaticResource DangerButtonStyle}" FontSize="11"/>
+                                    </Grid>
+                                </StackPanel>
                             </Border>
                         </StackPanel>
                     </Border>
