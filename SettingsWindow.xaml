@@ -1,0 +1,385 @@
+<!-- SettingsWindow.xaml - Modern, comprehensive Settings UI matching MainWindow style -->
+<Window x:Class="TaktisLiteDLP.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Taktis Lite DLP - Settings" Height="700" Width="900"
+        WindowStartupLocation="CenterScreen"
+        ResizeMode="CanResize"
+        Background="Transparent"
+        AllowsTransparency="True"
+        WindowStyle="None"
+        MinHeight="600" MinWidth="800"
+        Loaded="Window_Loaded">
+    
+    <!-- Window Resources for Button Styles -->
+    <Window.Resources>
+        <!-- Action Button Style -->
+        <Style x:Key="ActionButtonStyle" TargetType="Button">
+            <Setter Property="Background">
+                <Setter.Value>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                        <GradientStop Color="#FF4A9E9E" Offset="0"/>
+                        <GradientStop Color="#FF357878" Offset="1"/>
+                    </LinearGradientBrush>
+                </Setter.Value>
+            </Setter>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Name="border" Background="{TemplateBinding Background}" 
+                                CornerRadius="18" Padding="15,8">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            <Border.Effect>
+                                <DropShadowEffect Color="#FF008080" Opacity="0.2" ShadowDepth="1" BlurRadius="4"/>
+                            </Border.Effect>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="border" Property="Background">
+                                    <Setter.Value>
+                                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                            <GradientStop Color="#FF5BB5B5" Offset="0"/>
+                                            <GradientStop Color="#FF4A9E9E" Offset="1"/>
+                                        </LinearGradientBrush>
+                                    </Setter.Value>
+                                </Setter>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        
+        <!-- Secondary Button Style -->
+        <Style x:Key="SecondaryButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="#FF95A5A6"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Name="border" Background="{TemplateBinding Background}" 
+                                CornerRadius="18" Padding="15,8">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            <Border.Effect>
+                                <DropShadowEffect Color="Black" Opacity="0.1" ShadowDepth="1" BlurRadius="4"/>
+                            </Border.Effect>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="border" Property="Background" Value="#FF7F8C8D"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        
+        <!-- Danger Button Style -->
+        <Style x:Key="DangerButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="#FFE74C3C"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Name="border" Background="{TemplateBinding Background}" 
+                                CornerRadius="12" Padding="10,5">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            <Border.Effect>
+                                <DropShadowEffect Color="#FFE74C3C" Opacity="0.2" ShadowDepth="1" BlurRadius="4"/>
+                            </Border.Effect>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="border" Property="Background" Value="#FFC0392B"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+    
+    <!-- Main container with gradient background and rounded corners -->
+    <Border CornerRadius="20" Padding="0" BorderThickness="1">
+        <Border.BorderBrush>
+            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                <GradientStop Color="#FF00A8A8" Offset="0"/>
+                <GradientStop Color="#FF004D4D" Offset="1"/>
+            </LinearGradientBrush>
+        </Border.BorderBrush>
+        <Border.Background>
+            <SolidColorBrush Color="White"/>
+        </Border.Background>
+        <Border.Effect>
+            <DropShadowEffect Color="Black" Opacity="0.3" ShadowDepth="5" BlurRadius="15"/>
+        </Border.Effect>
+        
+        <Grid>
+            <!-- Row Definitions -->
+            <Grid.RowDefinitions>
+                <RowDefinition Height="80"/>   <!-- Header -->
+                <RowDefinition Height="*"/>    <!-- Content -->
+                <RowDefinition Height="70"/>   <!-- Footer -->
+            </Grid.RowDefinitions>
+            
+            <!-- Custom Title Bar -->
+            <Grid Grid.Row="0" Background="Transparent">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                
+                <!-- Title Section -->
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="30,0,0,0">
+                    <!-- Taktis Logo -->
+                    <Image Source="logo.png" Width="35" Height="35" Margin="0,0,15,0"
+                           Stretch="Uniform" VerticalAlignment="Center"/>
+                    
+                    <StackPanel>
+                        <TextBlock Text="TAKTIS LITE DLP - SETTINGS" 
+                                   FontSize="20" 
+                                   FontFamily="Segoe UI Semibold"
+                                   Foreground="#FF1A5A5A" 
+                                   FontWeight="SemiBold" />
+                        <TextBlock Text="Configure Data Loss Prevention" 
+                                   FontSize="11" 
+                                   FontFamily="Segoe UI"
+                                   Foreground="#FF4A7A7A" 
+                                   Margin="0,-2,0,0" />
+                    </StackPanel>
+                </StackPanel>
+                
+                <!-- Window Controls -->
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top" Margin="0,10,20,0">
+                    <Button Content="─" Width="30" Height="25" FontSize="16" FontWeight="Bold"
+                            Background="Transparent" Foreground="#FF666666" BorderThickness="0"
+                            Click="MinimizeWindow_Click"/>
+                    <Button Content="✕" Width="30" Height="25" FontSize="14" FontWeight="Bold"
+                            Background="Transparent" Foreground="#FF666666" BorderThickness="0"
+                            Click="CloseWindow_Click" Margin="5,0,0,0"/>
+                </StackPanel>
+            </Grid>
+            
+            <!-- Main Content Area -->
+            <ScrollViewer Grid.Row="1" Margin="30,10,30,10" VerticalScrollBarVisibility="Auto">
+                <StackPanel>
+                    
+                    <!-- Vault Management Section -->
+                    <Border CornerRadius="15" Padding="25" Margin="0,10,0,15" Background="#FFF8FEFE">
+                        <Border.Effect>
+                            <DropShadowEffect Color="#FF008080" Opacity="0.1" ShadowDepth="2" BlurRadius="8"/>
+                        </Border.Effect>
+                        <StackPanel>
+                            <TextBlock Text="Vault Management" FontSize="18" FontWeight="SemiBold" 
+                                       Foreground="#FF2C5F5F" Margin="0,0,0,15"/>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                <Button Name="AddVaultButton" Content="Add Vault Folder" Width="140" Height="35" 
+                                        Style="{StaticResource ActionButtonStyle}" Margin="0,0,10,0" Click="AddVault_Click"/>
+                                <Button Name="RemoveVaultButton" Content="Remove Vault Folder" Width="150" Height="35" 
+                                        Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,10,0" Click="RemoveVault_Click"/>
+                                <Button Name="SetDefaultVaultButton" Content="Set Default Vault" Width="130" Height="35" 
+                                        Style="{StaticResource ActionButtonStyle}" Click="SetDefaultVault_Click"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                    
+                    <!-- Protection Control Section -->
+                    <Border CornerRadius="15" Padding="25" Margin="0,0,0,15" Background="#FFF8FEFE">
+                        <Border.Effect>
+                            <DropShadowEffect Color="#FF008080" Opacity="0.1" ShadowDepth="2" BlurRadius="8"/>
+                        </Border.Effect>
+                        <StackPanel>
+                            <TextBlock Text="Protection Control" FontSize="18" FontWeight="SemiBold" 
+                                       Foreground="#FF2C5F5F" Margin="0,0,0,15"/>
+                            
+                            <!-- Master Switch -->
+                            <Border Background="#FFECF0F1" CornerRadius="8" Padding="15" Margin="0,0,0,15">
+                                <StackPanel Orientation="Horizontal">
+                                    <CheckBox Name="MasterSwitchCheckBox" Width="20" Height="20" Margin="0,0,15,0" 
+                                              IsChecked="True" Click="MasterSwitch_Click"/>
+                                    <TextBlock Text="Master Switch — Enable/Disable all protections (requires password to re-enable)" 
+                                               FontWeight="SemiBold" Foreground="#FF2C5F5F" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Border>
+                            
+                            <!-- Password Prompt Settings -->
+                            <Border Background="#FFF8F9FA" CornerRadius="8" Padding="15">
+                                <StackPanel>
+                                    <TextBlock Text="Password prompt settings (per outbound action):" 
+                                               FontWeight="SemiBold" Margin="0,0,0,10" Foreground="#FF2C5F5F"/>
+                                    <UniformGrid Columns="3" HorizontalAlignment="Left">
+                                        <CheckBox Name="CopyCheckBox" Content="Copy" Margin="0,0,20,8" IsChecked="True"/>
+                                        <CheckBox Name="MoveCheckBox" Content="Move" Margin="0,0,20,8" IsChecked="True"/>
+                                        <CheckBox Name="DeleteCheckBox" Content="Delete" Margin="0,0,20,8" IsChecked="True"/>
+                                        <CheckBox Name="UploadCheckBox" Content="Upload" Margin="0,0,20,8" IsChecked="True"/>
+                                        <CheckBox Name="PrintCheckBox" Content="Print" Margin="0,0,20,8" IsChecked="True"/>
+                                        <CheckBox Name="ClipboardCheckBox" Content="Clipboard" Margin="0,0,20,8" IsChecked="True"/>
+                                    </UniformGrid>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </Border>
+                    
+                    <!-- Exclusions Section -->
+                    <Border CornerRadius="15" Padding="25" Margin="0,0,0,15" Background="#FFF8FEFE">
+                        <Border.Effect>
+                            <DropShadowEffect Color="#FF008080" Opacity="0.1" ShadowDepth="2" BlurRadius="8"/>
+                        </Border.Effect>
+                        <StackPanel>
+                            <TextBlock Text="Exclusions" FontSize="18" FontWeight="SemiBold" 
+                                       Foreground="#FF2C5F5F" Margin="0,0,0,15"/>
+                            
+                            <!-- Add Exclusion Input -->
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,15">
+                                <TextBox Name="ExclusionTextBox" Width="400" Height="35" 
+                                         Text="Add process/application to bypass DLP (e.g., backup software)"
+                                         Foreground="#FF999999" Padding="10,8" FontSize="14"
+                                         GotFocus="ExclusionTextBox_GotFocus" LostFocus="ExclusionTextBox_LostFocus"/>
+                                <Button Name="AddExclusionButton" Content="Add" Width="80" Height="35" 
+                                        Style="{StaticResource ActionButtonStyle}" Margin="10,0,0,0" Click="AddExclusion_Click"/>
+                            </StackPanel>
+                            
+                            <!-- Exclusions List -->
+                            <Border Background="#FFF8F9FA" CornerRadius="8" Padding="15" MaxHeight="150">
+                                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                    <StackPanel Name="ExclusionsListPanel">
+                                        <Grid Margin="0,0,0,8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="BackupSoftware.exe" Grid.Column="0" VerticalAlignment="Center"/>
+                                            <Button Content="Remove" Grid.Column="1" Width="70" Height="25" 
+                                                    Style="{StaticResource DangerButtonStyle}" FontSize="11"/>
+                                        </Grid>
+                                        <Grid Margin="0,0,0,8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="TrustedApp.exe" Grid.Column="0" VerticalAlignment="Center"/>
+                                            <Button Content="Remove" Grid.Column="1" Width="70" Height="25" 
+                                                    Style="{StaticResource DangerButtonStyle}" FontSize="11"/>
+                                        </Grid>
+                                    </StackPanel>
+                                </ScrollViewer>
+                            </Border>
+                        </StackPanel>
+                    </Border>
+                    
+                    <!-- Notifications Section -->
+                    <Border CornerRadius="15" Padding="25" Margin="0,0,0,15" Background="#FFF8FEFE">
+                        <Border.Effect>
+                            <DropShadowEffect Color="#FF008080" Opacity="0.1" ShadowDepth="2" BlurRadius="8"/>
+                        </Border.Effect>
+                        <StackPanel>
+                            <TextBlock Text="Notifications" FontSize="18" FontWeight="SemiBold" 
+                                       Foreground="#FF2C5F5F" Margin="0,0,0,15"/>
+                            <CheckBox Name="ShowNotificationsCheckBox" Content="Show desktop notification when an operation is blocked" 
+                                      Margin="0,0,0,10" IsChecked="True"/>
+                            <CheckBox Name="SilentModeCheckBox" Content="Silent mode (log only, no popup)" 
+                                      Margin="0,0,0,10"/>
+                        </StackPanel>
+                    </Border>
+                    
+                    <!-- Logging Section -->
+                    <Border CornerRadius="15" Padding="25" Margin="0,0,0,15" Background="#FFF8FEFE">
+                        <Border.Effect>
+                            <DropShadowEffect Color="#FF008080" Opacity="0.1" ShadowDepth="2" BlurRadius="8"/>
+                        </Border.Effect>
+                        <StackPanel>
+                            <TextBlock Text="Logging" FontSize="18" FontWeight="SemiBold" 
+                                       Foreground="#FF2C5F5F" Margin="0,0,0,15"/>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                <TextBlock Text="View logs for last" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                <ComboBox Name="LogPeriodComboBox" Width="100" Height="30" SelectedIndex="0">
+                                    <ComboBoxItem Content="7 days"/>
+                                    <ComboBoxItem Content="30 days"/>
+                                    <ComboBoxItem Content="90 days"/>
+                                </ComboBox>
+                                <Button Name="ExportLogsButton" Content="Export Logs" Width="100" Height="30" 
+                                        Style="{StaticResource ActionButtonStyle}" Margin="15,0,0,0" Click="ExportLogs_Click"/>
+                                <Button Name="ClearLogsButton" Content="Clear Logs" Width="90" Height="30" 
+                                        Style="{StaticResource DangerButtonStyle}" Margin="10,0,0,0" Click="ClearLogs_Click"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                    
+                    <!-- General Section -->
+                    <Border CornerRadius="15" Padding="25" Margin="0,0,0,15" Background="#FFF8FEFE">
+                        <Border.Effect>
+                            <DropShadowEffect Color="#FF008080" Opacity="0.1" ShadowDepth="2" BlurRadius="8"/>
+                        </Border.Effect>
+                        <StackPanel>
+                            <TextBlock Text="General" FontSize="18" FontWeight="SemiBold" 
+                                       Foreground="#FF2C5F5F" Margin="0,0,0,15"/>
+                            <CheckBox Name="LaunchAtStartupCheckBox" Content="Launch Taktis Lite DLP at system startup" 
+                                      Margin="0,0,0,10" IsChecked="True"/>
+                            <CheckBox Name="RequirePasswordSettingsCheckBox" Content="Require password to open Settings" 
+                                      Margin="0,0,0,10" IsChecked="True"/>
+                        </StackPanel>
+                    </Border>
+                    
+                    <!-- Diagnostics Section -->
+                    <Border CornerRadius="15" Padding="25" Margin="0,0,0,15" Background="#FFF8FEFE">
+                        <Border.Effect>
+                            <DropShadowEffect Color="#FF008080" Opacity="0.1" ShadowDepth="2" BlurRadius="8"/>
+                        </Border.Effect>
+                        <StackPanel>
+                            <TextBlock Text="Diagnostics" FontSize="18" FontWeight="SemiBold" 
+                                       Foreground="#FF2C5F5F" Margin="0,0,0,15"/>
+                            <Button Name="TestBlockButton" Content="Test Block Simulation" Width="160" Height="35" 
+                                    Style="{StaticResource ActionButtonStyle}" HorizontalAlignment="Left" Click="TestBlock_Click"/>
+                            <TextBlock Text="Use this to verify prompt behavior and ensure protection is working correctly." 
+                                       FontSize="12" Foreground="#FF7F8C8D" Margin="0,10,0,0" TextWrapping="Wrap"/>
+                        </StackPanel>
+                    </Border>
+                    
+                </StackPanel>
+            </ScrollViewer>
+            
+            <!-- Footer with Status and Action Buttons -->
+            <Grid Grid.Row="2" Background="#FFF8F9FA" Margin="0">
+                <Border CornerRadius="0,0,20,20">
+                    <Border.Background>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                            <GradientStop Color="#FFF8F9FA" Offset="0"/>
+                            <GradientStop Color="#FFECF0F1" Offset="1"/>
+                        </LinearGradientBrush>
+                    </Border.Background>
+                    <Grid Margin="30,15,30,15">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        
+                        <!-- Status Indicator -->
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Ellipse Fill="#FF27AE60" Width="8" Height="8" Margin="0,0,8,0"/>
+                            <TextBlock Name="StatusText" Text="Protection Active" FontSize="14" 
+                                       Foreground="#FF27AE60" FontWeight="SemiBold"/>
+                        </StackPanel>
+                        
+                        <!-- Action Buttons -->
+                        <StackPanel Grid.Column="1" Orientation="Horizontal">
+                            <Button Name="CancelButton" Content="Cancel" Width="80" Height="35" 
+                                    Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,10,0" Click="Cancel_Click"/>
+                            <Button Name="ApplyButton" Content="Apply Changes" Width="120" Height="35" 
+                                    Style="{StaticResource ActionButtonStyle}" Click="Apply_Click"/>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+            </Grid>
+        </Grid>
+    </Border>
+</Window>

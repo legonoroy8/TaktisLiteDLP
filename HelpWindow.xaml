@@ -1,0 +1,452 @@
+<!-- HelpWindow.xaml - Comprehensive Help UI matching MainWindow style -->
+<Window x:Class="TaktisLiteDLP.HelpWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Taktis Lite DLP - Help &amp; Support" Height="750" Width="950"
+        WindowStartupLocation="CenterScreen"
+        ResizeMode="CanResize"
+        Background="Transparent"
+        AllowsTransparency="True"
+        WindowStyle="None"
+        MinHeight="650" MinWidth="850">
+    
+    <!-- Window Resources for Button Styles -->
+    <Window.Resources>
+        <!-- Support Link Button Style -->
+        <Style x:Key="SupportLinkStyle" TargetType="Button">
+            <Setter Property="Background">
+                <Setter.Value>
+                    <SolidColorBrush Color="#33FFFFFF"/>
+                </Setter.Value>
+            </Setter>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="FontWeight" Value="Medium"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Padding" Value="12,8"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Name="border" Background="{TemplateBinding Background}" 
+                                CornerRadius="20" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="border" Property="Background">
+                                    <Setter.Value>
+                                        <SolidColorBrush Color="#4DFFFFFF"/>
+                                    </Setter.Value>
+                                </Setter>
+                                <Setter Property="RenderTransform">
+                                    <Setter.Value>
+                                        <TranslateTransform Y="-2"/>
+                                    </Setter.Value>
+                                </Setter>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+    
+    <!-- Main container with gradient background and rounded corners -->
+    <Border CornerRadius="20" Padding="0" BorderThickness="1">
+        <Border.BorderBrush>
+            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                <GradientStop Color="#FF27AE60" Offset="0"/>
+                <GradientStop Color="#FF1E8449" Offset="1"/>
+            </LinearGradientBrush>
+        </Border.BorderBrush>
+        <Border.Background>
+            <SolidColorBrush Color="White"/>
+        </Border.Background>
+        <Border.Effect>
+            <DropShadowEffect Color="Black" Opacity="0.3" ShadowDepth="5" BlurRadius="15"/>
+        </Border.Effect>
+        
+        <Grid>
+            <!-- Row Definitions -->
+            <Grid.RowDefinitions>
+                <RowDefinition Height="100"/>  <!-- Header -->
+                <RowDefinition Height="*"/>    <!-- Content -->
+                <RowDefinition Height="60"/>   <!-- Footer -->
+            </Grid.RowDefinitions>
+            
+            <!-- Custom Title Bar with Green Theme -->
+            <Grid Grid.Row="0">
+                <Grid.Background>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                        <GradientStop Color="#FF27AE60" Offset="0"/>
+                        <GradientStop Color="#FF2ECC71" Offset="1"/>
+                    </LinearGradientBrush>
+                </Grid.Background>
+                
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                
+                <!-- Title Section -->
+                <StackPanel Grid.Column="0" VerticalAlignment="Center" HorizontalAlignment="Center">
+                    <TextBlock Text="TAKTIS LITE DLP - HELP &amp; SUPPORT" 
+                               FontSize="24" 
+                               FontFamily="Segoe UI Semibold"
+                               Foreground="White" 
+                               FontWeight="SemiBold"
+                               HorizontalAlignment="Center"/>
+                    <TextBlock Text="Your guide to protecting sensitive data with ease" 
+                               FontSize="14" 
+                               FontFamily="Segoe UI"
+                               Foreground="#FFE8F5E8" 
+                               HorizontalAlignment="Center"
+                               Margin="0,5,0,0"/>
+                </StackPanel>
+                
+                <!-- Window Controls -->
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top" Margin="0,10,20,0">
+                    <Button Content="─" Width="30" Height="25" FontSize="16" FontWeight="Bold"
+                            Background="Transparent" Foreground="White" BorderThickness="0"
+                            Click="MinimizeWindow_Click"/>
+                    <Button Content="✕" Width="30" Height="25" FontSize="14" FontWeight="Bold"
+                            Background="Transparent" Foreground="White" BorderThickness="0"
+                            Click="CloseWindow_Click" Margin="5,0,0,0"/>
+                </StackPanel>
+            </Grid>
+            
+            <!-- Main Content Area -->
+            <ScrollViewer Grid.Row="1" Margin="30,20,30,20" VerticalScrollBarVisibility="Auto">
+                <StackPanel>
+                    
+                    <!-- Welcome Section -->
+                    <Border CornerRadius="15" Padding="25" Margin="0,0,0,20">
+                        <Border.Background>
+                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                <GradientStop Color="#FFE8F5E8" Offset="0"/>
+                                <GradientStop Color="#FFF0F9F0" Offset="1"/>
+                            </LinearGradientBrush>
+                        </Border.Background>
+                        <Border.Effect>
+                            <DropShadowEffect Color="#FF27AE60" Opacity="0.1" ShadowDepth="2" BlurRadius="8"/>
+                        </Border.Effect>
+                        
+                        <StackPanel>
+                            <TextBlock Text="Welcome" FontSize="22" FontWeight="SemiBold" 
+                                       Foreground="#FF2C5F5F" Margin="0,0,0,15"/>
+                            <Border BorderBrush="#FF27AE60" BorderThickness="0,0,0,2" Padding="0,0,0,10" Margin="0,0,0,15">
+                                <TextBlock Text="Welcome" FontSize="22" FontWeight="SemiBold" 
+                                           Foreground="#FF2C5F5F" Visibility="Collapsed"/>
+                            </Border>
+                            <TextBlock Text="Taktis Lite DLP protects files in your vault folders by requiring a password for any action that moves data out of the vault." 
+                                       FontSize="16" FontWeight="Medium" Foreground="#FF2C5F5F" 
+                                       TextAlignment="Center" TextWrapping="Wrap"/>
+                        </StackPanel>
+                    </Border>
+                    
+                    <!-- How It Works Section -->
+                    <Border CornerRadius="15" Padding="25" Margin="0,0,0,20" Background="#FFF8FEFE">
+                        <Border.Effect>
+                            <DropShadowEffect Color="#FF27AE60" Opacity="0.1" ShadowDepth="2" BlurRadius="8"/>
+                        </Border.Effect>
+                        
+                        <StackPanel>
+                            <TextBlock Text="How It Works" FontSize="20" FontWeight="SemiBold" 
+                                       Foreground="#FF2C5F5F" Margin="0,0,0,20"/>
+                            
+                            <!-- Protection Flow -->
+                            <Border Background="#FFF8F9FA" CornerRadius="8" Padding="20" Margin="0,0,0,15">
+                                <StackPanel>
+                                    <TextBlock Text="Simple Protection Flow" FontSize="16" FontWeight="SemiBold" 
+                                               Foreground="#FF2C5F5F" HorizontalAlignment="Center" Margin="0,0,0,15"/>
+                                    
+                                    <!-- Flow Steps -->
+                                    <UniformGrid Columns="5" HorizontalAlignment="Center">
+                                        <Border Background="#FF3498DB" CornerRadius="20" Padding="12,8" Margin="5">
+                                            <TextBlock Text="Vault Folder" FontSize="12" FontWeight="SemiBold" 
+                                                       Foreground="White" HorizontalAlignment="Center"/>
+                                        </Border>
+                                        <Border Background="#FF3498DB" CornerRadius="20" Padding="12,8" Margin="5">
+                                            <TextBlock Text="Work Freely" FontSize="12" FontWeight="SemiBold" 
+                                                       Foreground="White" HorizontalAlignment="Center"/>
+                                        </Border>
+                                        <Border Background="#FF3498DB" CornerRadius="20" Padding="12,8" Margin="5">
+                                            <TextBlock Text="Outbound Action" FontSize="12" FontWeight="SemiBold" 
+                                                       Foreground="White" HorizontalAlignment="Center"/>
+                                        </Border>
+                                        <Border Background="#FF3498DB" CornerRadius="20" Padding="12,8" Margin="5">
+                                            <TextBlock Text="Password Prompt" FontSize="12" FontWeight="SemiBold" 
+                                                       Foreground="White" HorizontalAlignment="Center"/>
+                                        </Border>
+                                        <Border Background="#FF3498DB" CornerRadius="20" Padding="12,8" Margin="5">
+                                            <TextBlock Text="Log Entry" FontSize="12" FontWeight="SemiBold" 
+                                                       Foreground="White" HorizontalAlignment="Center"/>
+                                        </Border>
+                                    </UniformGrid>
+                                </StackPanel>
+                            </Border>
+                            
+                            <TextBlock Text="Files inside vault folders are protected automatically. When you try to copy, move, delete, upload, print, or copy to clipboard, you'll be prompted for authorization." 
+                                       FontSize="13" Foreground="#FF7F8C8D" TextAlignment="Center" TextWrapping="Wrap"/>
+                        </StackPanel>
+                    </Border>
+                    
+                    <!-- Settings Overview Section -->
+                    <Border CornerRadius="15" Padding="25" Margin="0,0,0,20" Background="#FFF8FEFE">
+                        <Border.Effect>
+                            <DropShadowEffect Color="#FF27AE60" Opacity="0.1" ShadowDepth="2" BlurRadius="8"/>
+                        </Border.Effect>
+                        
+                        <StackPanel>
+                            <TextBlock Text="Settings Overview" FontSize="20" FontWeight="SemiBold" 
+                                       Foreground="#FF2C5F5F" Margin="0,0,0,20"/>
+                            
+                            <UniformGrid Columns="2" HorizontalAlignment="Stretch">
+                                <!-- Vault Management Card -->
+                                <Border Background="#FFF8F9FA" CornerRadius="8" Padding="20" Margin="0,0,10,10">
+                                    <Border.BorderBrush>
+                                        <SolidColorBrush Color="#FF3498DB"/>
+                                    </Border.BorderBrush>
+                                    <Border.BorderThickness>4,0,0,0</Border.BorderThickness>
+                                    <StackPanel>
+                                        <TextBlock Text="Vault Management" FontSize="14" FontWeight="SemiBold" 
+                                                   Foreground="#FF2C5F5F" Margin="0,0,0,8"/>
+                                        <TextBlock Text="Manage folders under protection. Add or remove vault folders and set your default vault location." 
+                                                   FontSize="12" Foreground="#FF7F8C8D" TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                </Border>
+                                
+                                <!-- Protection Control Card -->
+                                <Border Background="#FFF8F9FA" CornerRadius="8" Padding="20" Margin="10,0,0,10">
+                                    <Border.BorderBrush>
+                                        <SolidColorBrush Color="#FF3498DB"/>
+                                    </Border.BorderBrush>
+                                    <Border.BorderThickness>4,0,0,0</Border.BorderThickness>
+                                    <StackPanel>
+                                        <TextBlock Text="Protection Control" FontSize="14" FontWeight="SemiBold" 
+                                                   Foreground="#FF2C5F5F" Margin="0,0,0,8"/>
+                                        <TextBlock Text="Turn DLP on/off with the master switch, and control which actions require password prompts." 
+                                                   FontSize="12" Foreground="#FF7F8C8D" TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                </Border>
+                                
+                                <!-- Exclusions Card -->
+                                <Border Background="#FFF8F9FA" CornerRadius="8" Padding="20" Margin="0,0,10,10">
+                                    <Border.BorderBrush>
+                                        <SolidColorBrush Color="#FF3498DB"/>
+                                    </Border.BorderBrush>
+                                    <Border.BorderThickness>4,0,0,0</Border.BorderThickness>
+                                    <StackPanel>
+                                        <TextBlock Text="Exclusions" FontSize="14" FontWeight="SemiBold" 
+                                                   Foreground="#FF2C5F5F" Margin="0,0,0,8"/>
+                                        <TextBlock Text="Allow trusted applications (like backup software) to bypass protection for specific processes." 
+                                                   FontSize="12" Foreground="#FF7F8C8D" TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                </Border>
+                                
+                                <!-- Logging Card -->
+                                <Border Background="#FFF8F9FA" CornerRadius="8" Padding="20" Margin="10,0,0,10">
+                                    <Border.BorderBrush>
+                                        <SolidColorBrush Color="#FF3498DB"/>
+                                    </Border.BorderBrush>
+                                    <Border.BorderThickness>4,0,0,0</Border.BorderThickness>
+                                    <StackPanel>
+                                        <TextBlock Text="Logging" FontSize="14" FontWeight="SemiBold" 
+                                                   Foreground="#FF2C5F5F" Margin="0,0,0,8"/>
+                                        <TextBlock Text="View, export, and manage logs of all protected actions for audit and compliance purposes." 
+                                                   FontSize="12" Foreground="#FF7F8C8D" TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                </Border>
+                            </UniformGrid>
+                        </StackPanel>
+                    </Border>
+                    
+                    <!-- Common Scenarios Section -->
+                    <Border CornerRadius="15" Padding="25" Margin="0,0,0,20" Background="#FFF8FEFE">
+                        <Border.Effect>
+                            <DropShadowEffect Color="#FF27AE60" Opacity="0.1" ShadowDepth="2" BlurRadius="8"/>
+                        </Border.Effect>
+                        
+                        <StackPanel>
+                            <TextBlock Text="Common Scenarios" FontSize="20" FontWeight="SemiBold" 
+                                       Foreground="#FF2C5F5F" Margin="0,0,0,20"/>
+                            
+                            <!-- Scenario 1 -->
+                            <Border Background="#FFFFEAA7" CornerRadius="8" Padding="15" Margin="0,0,0,10">
+                                <Border.BorderBrush>
+                                    <SolidColorBrush Color="#FFFFEAA7"/>
+                                </Border.BorderBrush>
+                                <Border.BorderThickness>1</Border.BorderThickness>
+                                <StackPanel>
+                                    <TextBlock Text='"Something is blocked by mistake"' FontSize="14" FontWeight="SemiBold" 
+                                               Foreground="#FF856404" Margin="0,0,0,5"/>
+                                    <TextBlock FontSize="12" Foreground="#FF333333">
+                                        <Run Text="→" Foreground="#FF27AE60" FontWeight="Bold"/>
+                                        <Run Text="Add the application or file path to the Exclusions list in Settings. This allows trusted processes to work without password prompts."/>
+                                    </TextBlock>
+                                </StackPanel>
+                            </Border>
+                            
+                            <!-- Scenario 2 -->
+                            <Border Background="#FFFFEAA7" CornerRadius="8" Padding="15" Margin="0,0,0,10">
+                                <Border.BorderBrush>
+                                    <SolidColorBrush Color="#FFFFEAA7"/>
+                                </Border.BorderBrush>
+                                <Border.BorderThickness>1</Border.BorderThickness>
+                                <StackPanel>
+                                    <TextBlock Text='"I forgot the password"' FontSize="14" FontWeight="SemiBold" 
+                                               Foreground="#FF856404" Margin="0,0,0,5"/>
+                                    <TextBlock FontSize="12" Foreground="#FF333333">
+                                        <Run Text="→" Foreground="#FF27AE60" FontWeight="Bold"/>
+                                        <Run Text="Contact your system administrator or use the support channels below for password reset assistance."/>
+                                    </TextBlock>
+                                </StackPanel>
+                            </Border>
+                            
+                            <!-- Scenario 3 -->
+                            <Border Background="#FFFFEAA7" CornerRadius="8" Padding="15" Margin="0,0,0,10">
+                                <Border.BorderBrush>
+                                    <SolidColorBrush Color="#FFFFEAA7"/>
+                                </Border.BorderBrush>
+                                <Border.BorderThickness>1</Border.BorderThickness>
+                                <StackPanel>
+                                    <TextBlock Text='"I need to temporarily disable protection"' FontSize="14" FontWeight="SemiBold" 
+                                               Foreground="#FF856404" Margin="0,0,0,5"/>
+                                    <TextBlock FontSize="12" Foreground="#FF333333">
+                                        <Run Text="→" Foreground="#FF27AE60" FontWeight="Bold"/>
+                                        <Run Text="Use the Master Switch in Protection Control settings. Note that re-enabling requires password authentication."/>
+                                    </TextBlock>
+                                </StackPanel>
+                            </Border>
+                            
+                            <!-- Scenario 4 -->
+                            <Border Background="#FFFFEAA7" CornerRadius="8" Padding="15" Margin="0,0,0,10">
+                                <Border.BorderBrush>
+                                    <SolidColorBrush Color="#FFFFEAA7"/>
+                                </Border.BorderBrush>
+                                <Border.BorderThickness>1</Border.BorderThickness>
+                                <StackPanel>
+                                    <TextBlock Text='"I want to check what actions were blocked"' FontSize="14" FontWeight="SemiBold" 
+                                               Foreground="#FF856404" Margin="0,0,0,5"/>
+                                    <TextBlock FontSize="12" Foreground="#FF333333">
+                                        <Run Text="→" Foreground="#FF27AE60" FontWeight="Bold"/>
+                                        <Run Text="Go to Logging section in Settings to view recent activity, export logs, or check specific time periods."/>
+                                    </TextBlock>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </Border>
+                    
+                    <!-- Troubleshooting Section -->
+                    <Border CornerRadius="15" Padding="25" Margin="0,0,0,20" Background="#FFF8FEFE">
+                        <Border.Effect>
+                            <DropShadowEffect Color="#FF27AE60" Opacity="0.1" ShadowDepth="2" BlurRadius="8"/>
+                        </Border.Effect>
+                        
+                        <StackPanel>
+                            <TextBlock Text="Troubleshooting" FontSize="20" FontWeight="SemiBold" 
+                                       Foreground="#FF2C5F5F" Margin="0,0,0,20"/>
+                            
+                            <!-- Troubleshooting Item 1 -->
+                            <Border Background="#FFF8F9FA" CornerRadius="8" Padding="15" Margin="0,0,0,10">
+                                <Border.BorderBrush>
+                                    <SolidColorBrush Color="#FFE74C3C"/>
+                                </Border.BorderBrush>
+                                <Border.BorderThickness>4,0,0,0</Border.BorderThickness>
+                                <StackPanel>
+                                    <TextBlock Text="Password prompts appear unexpectedly" FontSize="14" FontWeight="SemiBold" 
+                                               Foreground="#FF2C5F5F" Margin="0,0,0,5"/>
+                                    <TextBlock Text="Check if the file or application is trying to access vault folders. Verify vault folder locations in Settings > Vault Management. Consider adding legitimate applications to the exclusions list." 
+                                               FontSize="12" Foreground="#FF7F8C8D" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </Border>
+                            
+                            <!-- Troubleshooting Item 2 -->
+                            <Border Background="#FFF8F9FA" CornerRadius="8" Padding="15" Margin="0,0,0,10">
+                                <Border.BorderBrush>
+                                    <SolidColorBrush Color="#FFE74C3C"/>
+                                </Border.BorderBrush>
+                                <Border.BorderThickness>4,0,0,0</Border.BorderThickness>
+                                <StackPanel>
+                                    <TextBlock Text="Logs don't record activity" FontSize="14" FontWeight="SemiBold" 
+                                               Foreground="#FF2C5F5F" Margin="0,0,0,5"/>
+                                    <TextBlock Text="Ensure the Master Switch is enabled in Protection Control. Check if the application is in the exclusions list. Verify that logging is not disabled in notification settings." 
+                                               FontSize="12" Foreground="#FF7F8C8D" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </Border>
+                            
+                            <!-- Troubleshooting Item 3 -->
+                            <Border Background="#FFF8F9FA" CornerRadius="8" Padding="15" Margin="0,0,0,10">
+                                <Border.BorderBrush>
+                                    <SolidColorBrush Color="#FFE74C3C"/>
+                                </Border.BorderBrush>
+                                <Border.BorderThickness>4,0,0,0</Border.BorderThickness>
+                                <StackPanel>
+                                    <TextBlock Text="Cannot access Settings" FontSize="14" FontWeight="SemiBold" 
+                                               Foreground="#FF2C5F5F" Margin="0,0,0,5"/>
+                                    <TextBlock Text='If "Require password to open Settings" is enabled, you&apos;ll need the correct password. Contact support if you cannot access settings due to forgotten credentials.' 
+                                               FontSize="12" Foreground="#FF7F8C8D" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </Border>
+                            
+                            <!-- Troubleshooting Item 4 -->
+                            <Border Background="#FFF8F9FA" CornerRadius="8" Padding="15" Margin="0,0,0,10">
+                                <Border.BorderBrush>
+                                    <SolidColorBrush Color="#FFE74C3C"/>
+                                </Border.BorderBrush>
+                                <Border.BorderThickness>4,0,0,0</Border.BorderThickness>
+                                <StackPanel>
+                                    <TextBlock Text="Application seems to freeze during file operations" FontSize="14" FontWeight="SemiBold" 
+                                               Foreground="#FF2C5F5F" Margin="0,0,0,5"/>
+                                    <TextBlock Text="The application may be waiting for password input. Check for any hidden password prompts or dialog boxes that may be behind other windows." 
+                                               FontSize="12" Foreground="#FF7F8C8D" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </Border>
+                    
+                    <!-- Support Section -->
+                    <Border CornerRadius="15" Padding="25" Margin="0,0,0,20">
+                        <Border.Background>
+                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                <GradientStop Color="#FF74B9FF" Offset="0"/>
+                                <GradientStop Color="#FF0984E3" Offset="1"/>
+                            </LinearGradientBrush>
+                        </Border.Background>
+                        
+                        <StackPanel HorizontalAlignment="Center">
+                            <TextBlock Text="Need Additional Help?" FontSize="18" FontWeight="SemiBold" 
+                                       Foreground="White" HorizontalAlignment="Center" Margin="0,0,0,10"/>
+                            <TextBlock Text="Our support team is ready to assist you with any questions or issues you may encounter." 
+                                       FontSize="13" Foreground="#FFE8F0FF" HorizontalAlignment="Center" 
+                                       Margin="0,0,0,20" TextAlignment="Center"/>
+                            
+                            <!-- Support Links -->
+                            <UniformGrid Columns="2" HorizontalAlignment="Center" MaxWidth="400">
+                                <Button Name="EmailSupportButton" Content="📧 Support Email" 
+                                        Style="{StaticResource SupportLinkStyle}" Margin="5" Click="EmailSupport_Click"/>
+                                <Button Name="WebsiteSupportButton" Content="🌐 Support Website" 
+                                        Style="{StaticResource SupportLinkStyle}" Margin="5" Click="WebsiteSupport_Click"/>
+                                <Button Name="ContactSupportButton" Content="📞 Contact Support" 
+                                        Style="{StaticResource SupportLinkStyle}" Margin="5" Click="ContactSupport_Click"/>
+                                <Button Name="DocumentationButton" Content="📚 Documentation" 
+                                        Style="{StaticResource SupportLinkStyle}" Margin="5" Click="Documentation_Click"/>
+                            </UniformGrid>
+                        </StackPanel>
+                    </Border>
+                    
+                </StackPanel>
+            </ScrollViewer>
+            
+            <!-- Footer -->
+            <Grid Grid.Row="2" Background="#FF2C3E50">
+                <Border CornerRadius="0,0,20,20" Background="#FF2C3E50">
+                    <TextBlock Text="Taktis Lite DLP v1.0 | © 2024 Taktis | All rights reserved" 
+                               FontSize="12" Foreground="#FFBDC3C7" HorizontalAlignment="Center" 
+                               VerticalAlignment="Center"/>
+                </Border>
+            </Grid>
+        </Grid>
+    </Border>
+</Window>
