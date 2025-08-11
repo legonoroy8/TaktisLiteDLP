@@ -115,92 +115,145 @@
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
                     
-                    <!-- Primary Action Button -->
-                    <Button Name="SelectVaultButton" Grid.Row="0" 
-                            Width="280" Height="60" 
-                            FontSize="18" FontWeight="SemiBold"
-                            BorderThickness="0" 
-                            Cursor="Hand"
-                            Click="SelectVault_Click">
-                        <Button.Style>
-                            <Style TargetType="Button">
-                                <Setter Property="Template">
-                                    <Setter.Value>
-                                        <ControlTemplate TargetType="Button">
-<Border Name="border" CornerRadius="30" 
-                                                    BorderThickness="0" Padding="20,0">
-                                                <Border.Background>
-                                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                                        <GradientStop Color="#FFE6F9F9" Offset="0"/>
-                                                        <GradientStop Color="#FFB3ECEC" Offset="1"/>
-                                                    </LinearGradientBrush>
-                                                </Border.Background>
-                                                <Border.Effect>
-                                                    <DropShadowEffect Color="#FF008080" Opacity="0.3" 
-                                                                      ShadowDepth="2" BlurRadius="8"/>
-                                                </Border.Effect>
-                                                <ContentPresenter HorizontalAlignment="Center" 
-                                                                  VerticalAlignment="Center"
-                                                                  TextBlock.Foreground="#FF2C5F5F"/>
-                                            </Border>
-                                            <ControlTemplate.Triggers>
-                                                <Trigger Property="IsMouseOver" Value="True">
-                                                    <Trigger.EnterActions>
-                                                        <BeginStoryboard>
-                                                            <Storyboard>
-                                                                <ColorAnimation 
-                                                                    Storyboard.TargetName="border" 
-                                                                    Storyboard.TargetProperty="(Border.Background).(LinearGradientBrush.GradientStops)[0].(GradientStop.Color)"
-                                                                    To="#FF80D0D0" Duration="0:0:0.3"/>
-                                                                <ColorAnimation 
-                                                                    Storyboard.TargetName="border" 
-                                                                    Storyboard.TargetProperty="(Border.Background).(LinearGradientBrush.GradientStops)[1].(GradientStop.Color)"
-                                                                    To="#FF4DB8B8" Duration="0:0:0.3"/>
-                                                            </Storyboard>
-                                                        </BeginStoryboard>
-                                                    </Trigger.EnterActions>
-                                                    <Trigger.ExitActions>
-                                                        <BeginStoryboard>
-                                                            <Storyboard>
-                                                                <ColorAnimation 
-                                                                    Storyboard.TargetName="border" 
-                                                                    Storyboard.TargetProperty="(Border.Background).(LinearGradientBrush.GradientStops)[0].(GradientStop.Color)"
-                                                                    To="#FFE6F9F9" Duration="0:0:0.3"/>
-                                                                <ColorAnimation 
-                                                                    Storyboard.TargetName="border" 
-                                                                    Storyboard.TargetProperty="(Border.Background).(LinearGradientBrush.GradientStops)[1].(GradientStop.Color)"
-                                                                    To="#FFB3ECEC" Duration="0:0:0.3"/>
-                                                            </Storyboard>
-                                                        </BeginStoryboard>
-                                                    </Trigger.ExitActions>
-                                                </Trigger>
-                                                <Trigger Property="IsPressed" Value="True">
-                                                    <Setter TargetName="border" Property="RenderTransform">
-                                                        <Setter.Value>
-                                                            <ScaleTransform ScaleX="0.98" ScaleY="0.98"/>
-                                                        </Setter.Value>
-                                                    </Setter>
-                                                </Trigger>
-                                            </ControlTemplate.Triggers>
-                                        </ControlTemplate>
-                                    </Setter.Value>
-                                </Setter>
-                                <Setter Property="RenderTransformOrigin" Value="0.5,0.5"/>
-                            </Style>
-                        </Button.Style>
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="🔒" FontSize="20" Margin="0,0,10,0" VerticalAlignment="Center"/>
-                            <TextBlock Text="Select Vault Folder" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </Button>
+                    <!-- Primary Actions Row: Select Vault Button and Global Toggle Side by Side -->
+                    <Grid Grid.Row="0" HorizontalAlignment="Center" Margin="0,0,0,30">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="30"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        
+                        <!-- Select Vault Button Panel -->
+                        <Border Grid.Column="0" CornerRadius="25" Padding="20,15" Background="#FFF8FEFE">
+                            <Border.Effect>
+                                <DropShadowEffect Color="#FF008080" Opacity="0.15" ShadowDepth="3" BlurRadius="10"/>
+                            </Border.Effect>
+                            
+                            <Button Name="SelectVaultButton"
+                                    Width="280" Height="60" 
+                                    FontSize="16" FontWeight="SemiBold"
+                                    BorderThickness="0" 
+                                    Cursor="Hand"
+                                    Click="SelectVault_Click">
+                                <Button.Style>
+                                    <Style TargetType="Button">
+                                        <Setter Property="Template">
+                                            <Setter.Value>
+                                                <ControlTemplate TargetType="Button">
+                                                    <Border Name="border" CornerRadius="20" 
+                                                            BorderThickness="0" Padding="20,0">
+                                                        <Border.Background>
+                                                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                                                <GradientStop Color="#FFE6F9F9" Offset="0"/>
+                                                                <GradientStop Color="#FFB3ECEC" Offset="1"/>
+                                                            </LinearGradientBrush>
+                                                        </Border.Background>
+                                                        <Border.Effect>
+                                                            <DropShadowEffect Color="#FF008080" Opacity="0.2" 
+                                                                              ShadowDepth="1" BlurRadius="5"/>
+                                                        </Border.Effect>
+                                                        <ContentPresenter HorizontalAlignment="Center" 
+                                                                          VerticalAlignment="Center"
+                                                                          TextBlock.Foreground="#FF2C5F5F"/>
+                                                    </Border>
+                                                    <ControlTemplate.Triggers>
+                                                        <Trigger Property="IsMouseOver" Value="True">
+                                                            <Trigger.EnterActions>
+                                                                <BeginStoryboard>
+                                                                    <Storyboard>
+                                                                        <ColorAnimation 
+                                                                            Storyboard.TargetName="border" 
+                                                                            Storyboard.TargetProperty="(Border.Background).(LinearGradientBrush.GradientStops)[0].(GradientStop.Color)"
+                                                                            To="#FF80D0D0" Duration="0:0:0.3"/>
+                                                                        <ColorAnimation 
+                                                                            Storyboard.TargetName="border" 
+                                                                            Storyboard.TargetProperty="(Border.Background).(LinearGradientBrush.GradientStops)[1].(GradientStop.Color)"
+                                                                            To="#FF4DB8B8" Duration="0:0:0.3"/>
+                                                                    </Storyboard>
+                                                                </BeginStoryboard>
+                                                            </Trigger.EnterActions>
+                                                            <Trigger.ExitActions>
+                                                                <BeginStoryboard>
+                                                                    <Storyboard>
+                                                                        <ColorAnimation 
+                                                                            Storyboard.TargetName="border" 
+                                                                            Storyboard.TargetProperty="(Border.Background).(LinearGradientBrush.GradientStops)[0].(GradientStop.Color)"
+                                                                            To="#FFE6F9F9" Duration="0:0:0.3"/>
+                                                                        <ColorAnimation 
+                                                                            Storyboard.TargetName="border" 
+                                                                            Storyboard.TargetProperty="(Border.Background).(LinearGradientBrush.GradientStops)[1].(GradientStop.Color)"
+                                                                            To="#FFB3ECEC" Duration="0:0:0.3"/>
+                                                                    </Storyboard>
+                                                                </BeginStoryboard>
+                                                            </Trigger.ExitActions>
+                                                        </Trigger>
+                                                        <Trigger Property="IsPressed" Value="True">
+                                                            <Setter TargetName="border" Property="RenderTransform">
+                                                                <Setter.Value>
+                                                                    <ScaleTransform ScaleX="0.98" ScaleY="0.98"/>
+                                                                </Setter.Value>
+                                                            </Setter>
+                                                        </Trigger>
+                                                    </ControlTemplate.Triggers>
+                                                </ControlTemplate>
+                                            </Setter.Value>
+                                        </Setter>
+                                        <Setter Property="RenderTransformOrigin" Value="0.5,0.5"/>
+                                    </Style>
+                                </Button.Style>
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="🔒" FontSize="20" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                                    <TextBlock Text="Select Vault Folder" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                        </Border>
+                        
+                        <!-- Global Protection Toggle Panel -->
+                        <Border Grid.Column="2" CornerRadius="25" Padding="25,20" Background="#FFF8FEFE">
+                            <Border.Effect>
+                                <DropShadowEffect Color="#FF008080" Opacity="0.15" ShadowDepth="3" BlurRadius="10"/>
+                            </Border.Effect>
+                            
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                <TextBlock Text="🛡️" FontSize="24" VerticalAlignment="Center" Margin="0,0,15,0"/>
+                                
+                                <StackPanel VerticalAlignment="Center" Margin="0,0,20,0">
+                                    <TextBlock Text="Global Protection" FontSize="16" FontWeight="SemiBold" 
+                                               Foreground="#FF2C5F5F" Margin="0,0,0,2"/>
+                                    <TextBlock Name="ToggleStatusText" Text="Turn on vault protection" FontSize="12" 
+                                               Foreground="#FF666666"/>
+                                </StackPanel>
+                                
+                                <!-- Modern Toggle Switch -->
+                                <Grid Name="MasterToggleSwitch" Width="60" Height="30" 
+                                      MouseLeftButtonDown="MasterToggle_Click" Cursor="Hand">
+                                    <!-- Toggle Background -->
+                                    <Border Name="MasterToggleBackground" CornerRadius="15" 
+                                            Background="#FFCCCCCC" BorderThickness="0">
+                                        <Border.Effect>
+                                            <DropShadowEffect Color="Black" Opacity="0.2" ShadowDepth="1" BlurRadius="3"/>
+                                        </Border.Effect>
+                                    </Border>
+                                    <!-- Toggle Circle -->
+                                    <Border Name="MasterToggleCircle" Width="26" Height="26" CornerRadius="13" 
+                                            Background="White" HorizontalAlignment="Left" Margin="2,2,0,2">
+                                        <Border.Effect>
+                                            <DropShadowEffect Color="Black" Opacity="0.3" ShadowDepth="2" BlurRadius="4"/>
+                                        </Border.Effect>
+                                        <Border.RenderTransform>
+                                            <TranslateTransform x:Name="MasterToggleTransform" X="0"/>
+                                        </Border.RenderTransform>
+                                    </Border>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
                     
                     <!-- Status Display -->
-                    <Border Name="StatusBorder" Grid.Row="1" CornerRadius="20" 
-                            Padding="20,15" Margin="0,30,0,0" 
-                            HorizontalAlignment="Center">
+                    <Border Grid.Row="1" Name="StatusBorder" CornerRadius="20" 
+                            Padding="20,15" HorizontalAlignment="Center">
                         <Border.Background>
                             <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
                                 <GradientStop Color="#FFFFF0F0" Offset="0"/>
@@ -220,6 +273,7 @@
                                        VerticalAlignment="Center"/>
                         </StackPanel>
                     </Border>
+                    
                 </Grid>
             </Grid>
             

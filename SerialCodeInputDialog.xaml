@@ -1,0 +1,260 @@
+<!-- SerialCodeInputDialog.xaml - Serial code input dialog for password recovery -->
+<Window x:Class="TaktisLiteDLP.SerialCodeInputDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Password Recovery - Serial Code Required" Height="340" Width="520"
+        WindowStartupLocation="CenterOwner"
+        ResizeMode="NoResize"
+        Background="Transparent"
+        AllowsTransparency="True"
+        WindowStyle="None"
+        Topmost="True"
+        ShowInTaskbar="False"
+        MouseLeftButtonDown="Window_MouseLeftButtonDown">
+    
+    <!-- Window Resources for Button Styles -->
+    <Window.Resources>
+        <!-- Action Button Style -->
+        <Style x:Key="ActionButtonStyle" TargetType="Button">
+            <Setter Property="Background">
+                <Setter.Value>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                        <GradientStop Color="#FF4A9E9E" Offset="0"/>
+                        <GradientStop Color="#FF357878" Offset="1"/>
+                    </LinearGradientBrush>
+                </Setter.Value>
+            </Setter>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Name="border" Background="{TemplateBinding Background}" 
+                                CornerRadius="18" Padding="15,8">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            <Border.Effect>
+                                <DropShadowEffect Color="#FF008080" Opacity="0.2" ShadowDepth="1" BlurRadius="4"/>
+                            </Border.Effect>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="border" Property="Background">
+                                    <Setter.Value>
+                                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                            <GradientStop Color="#FF5BB5B5" Offset="0"/>
+                                            <GradientStop Color="#FF4A9E9E" Offset="1"/>
+                                        </LinearGradientBrush>
+                                    </Setter.Value>
+                                </Setter>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        
+        <!-- Secondary Button Style -->
+        <Style x:Key="SecondaryButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="#FF95A5A6"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Name="border" Background="{TemplateBinding Background}" 
+                                CornerRadius="18" Padding="15,8">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            <Border.Effect>
+                                <DropShadowEffect Color="Black" Opacity="0.1" ShadowDepth="1" BlurRadius="4"/>
+                            </Border.Effect>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="border" Property="Background" Value="#FF7F8C8D"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+    
+    <!-- Main container with gradient background and rounded corners -->
+    <Border CornerRadius="20" Padding="0" BorderThickness="1">
+        <Border.BorderBrush>
+            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                <GradientStop Color="#FF00A8A8" Offset="0"/>
+                <GradientStop Color="#FF004D4D" Offset="1"/>
+            </LinearGradientBrush>
+        </Border.BorderBrush>
+        <Border.Background>
+            <SolidColorBrush Color="White"/>
+        </Border.Background>
+        <Border.Effect>
+            <DropShadowEffect Color="Black" Opacity="0.3" ShadowDepth="5" BlurRadius="15"/>
+        </Border.Effect>
+        
+        <Grid>
+            <!-- Row Definitions -->
+            <Grid.RowDefinitions>
+                <RowDefinition Height="60"/>   <!-- Header -->
+                <RowDefinition Height="*"/>    <!-- Content -->
+                <RowDefinition Height="60"/>   <!-- Footer -->
+            </Grid.RowDefinitions>
+            
+            <!-- Header with close button -->
+            <Grid Grid.Row="0" Background="Transparent">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                
+                <!-- Title Section with Key Icon -->
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="25,0,0,0">
+                    <!-- Key Icon -->
+                    <Border Width="32" Height="32" Background="#FFE67E22" CornerRadius="16" 
+                            VerticalAlignment="Center" Margin="0,0,12,0">
+                        <TextBlock Text="🔑" FontSize="18" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        <Border.Effect>
+                            <DropShadowEffect Color="#FFD35400" Opacity="0.3" ShadowDepth="1" BlurRadius="3"/>
+                        </Border.Effect>
+                    </Border>
+                    
+                    <StackPanel>
+                        <TextBlock Text="PASSWORD RECOVERY" 
+                                   FontSize="18" 
+                                   FontFamily="Segoe UI Semibold"
+                                   Foreground="#FF1A5A5A" 
+                                   FontWeight="SemiBold" />
+                        <TextBlock Text="Enter the software serial code to reset password" 
+                                   FontSize="11" 
+                                   FontFamily="Segoe UI"
+                                   Foreground="#FF4A7A7A" 
+                                   Margin="0,-2,0,0" />
+                    </StackPanel>
+                </StackPanel>
+                
+                <!-- Close Button -->
+                <Button Grid.Column="1" Content="✕" Width="30" Height="25" FontSize="14" FontWeight="Bold"
+                        Background="Transparent" Foreground="#FF666666" BorderThickness="0"
+                        Click="CloseButton_Click" Margin="0,10,20,0" VerticalAlignment="Top"/>
+            </Grid>
+            
+            <!-- Main Content Area -->
+            <StackPanel Grid.Row="1" Margin="30,15,30,15" VerticalAlignment="Center">
+                
+                <!-- Warning Info -->
+                <Border Background="#FFFEF9E7" CornerRadius="10" Padding="20" Margin="0,0,0,20" BorderBrush="#FFE6B800" BorderThickness="1">
+                    <Border.Effect>
+                        <DropShadowEffect Color="#FFE6B800" Opacity="0.1" ShadowDepth="2" BlurRadius="8"/>
+                    </Border.Effect>
+                    <StackPanel>
+                        <TextBlock Text="⚠️ SECURITY NOTICE" 
+                                   FontSize="14" FontWeight="Bold" 
+                                   Foreground="#FFB7950B" 
+                                   HorizontalAlignment="Center" 
+                                   Margin="0,0,0,8"/>
+                        <TextBlock Text="The serial code is required to reset your password. This code should be available in your software documentation or from your system administrator." 
+                                   FontSize="12" 
+                                   Foreground="#FF7D6608" 
+                                   HorizontalAlignment="Center" 
+                                   TextAlignment="Center" 
+                                   TextWrapping="Wrap"/>
+                    </StackPanel>
+                </Border>
+                
+                <!-- Serial Code Input -->
+                <StackPanel>
+                    <TextBlock Text="Software Serial Code:" 
+                               FontSize="14" FontWeight="SemiBold" 
+                               Foreground="#FF2C5F5F" 
+                               Margin="5,0,0,8"/>
+                    
+                    <TextBox Name="SerialCodeTextBox" 
+                             Height="45"
+                             FontSize="14" 
+                             FontFamily="Consolas"
+                             HorizontalAlignment="Center"
+                             Width="350"
+                             Text=""
+                             CharacterCasing="Upper"
+                             MaxLength="29"
+                             HorizontalContentAlignment="Center"
+                             VerticalContentAlignment="Center"
+                             BorderBrush="#FFABADB3" 
+                             BorderThickness="2" 
+                             Background="#FFFFFFFF"
+                             KeyDown="SerialCodeTextBox_KeyDown"
+                             TextChanged="SerialCodeTextBox_TextChanged">
+                        <TextBox.Style>
+                            <Style TargetType="TextBox">
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="TextBox">
+                                            <Border Name="border" 
+                                                    BorderBrush="{TemplateBinding BorderBrush}" 
+                                                    BorderThickness="{TemplateBinding BorderThickness}" 
+                                                    Background="{TemplateBinding Background}"
+                                                    CornerRadius="8" 
+                                                    Padding="12,8">
+                                                <ScrollViewer Margin="0" x:Name="PART_ContentHost"/>
+                                                <Border.Effect>
+                                                    <DropShadowEffect Color="Black" Opacity="0.1" ShadowDepth="1" BlurRadius="3"/>
+                                                </Border.Effect>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsEnabled" Value="False">
+                                                    <Setter Property="Opacity" TargetName="border" Value="0.6"/>
+                                                </Trigger>
+                                                <Trigger Property="IsFocused" Value="True">
+                                                    <Setter Property="BorderBrush" TargetName="border" Value="#FF4A9E9E"/>
+                                                    <Setter Property="BorderThickness" TargetName="border" Value="2"/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </TextBox.Style>
+                    </TextBox>
+                    
+                    <!-- Format example -->
+                    <TextBlock Text="Format: XXXXX-XXXXX-XXXXX-XXXXX-XXXXX" 
+                               FontSize="11" 
+                               Foreground="#FF7F8C8D" 
+                               HorizontalAlignment="Center" 
+                               Margin="0,5,0,0"
+                               FontFamily="Consolas"/>
+                </StackPanel>
+            </StackPanel>
+            
+            <!-- Footer with buttons -->
+            <Grid Grid.Row="2" Background="Transparent">
+                <Border CornerRadius="0,0,20,20" Padding="25,15">
+                    <Border.Background>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                            <GradientStop Color="#FFF8F9FA" Offset="0"/>
+                            <GradientStop Color="#FFECF0F1" Offset="1"/>
+                        </LinearGradientBrush>
+                    </Border.Background>
+                    
+                    <!-- Action Buttons -->
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                        <Button Name="CancelButton" Content="Cancel" Width="100" Height="35" 
+                                Style="{StaticResource SecondaryButtonStyle}" 
+                                Margin="0,0,15,0" 
+                                Click="CancelButton_Click"/>
+                        <Button Name="VerifyButton" Content="Reset Password" Width="140" Height="35" 
+                                Style="{StaticResource ActionButtonStyle}" 
+                                Click="VerifyButton_Click"
+                                IsEnabled="False"/>
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </Grid>
+    </Border>
+</Window>

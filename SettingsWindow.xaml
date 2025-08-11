@@ -178,25 +178,6 @@
             <ScrollViewer Grid.Row="1" Margin="30,10,30,10" VerticalScrollBarVisibility="Auto">
                 <StackPanel>
                     
-                    <!-- Vault Management Section -->
-                    <Border CornerRadius="15" Padding="25" Margin="0,10,0,15" Background="#FFF8FEFE">
-                        <Border.Effect>
-                            <DropShadowEffect Color="#FF008080" Opacity="0.1" ShadowDepth="2" BlurRadius="8"/>
-                        </Border.Effect>
-                        <StackPanel>
-                            <TextBlock Text="Vault Management" FontSize="18" FontWeight="SemiBold" 
-                                       Foreground="#FF2C5F5F" Margin="0,0,0,15"/>
-                            <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
-                                <Button Name="AddVaultButton" Content="Add Vault Folder" Width="140" Height="35" 
-                                        Style="{StaticResource ActionButtonStyle}" Margin="0,0,10,0" Click="AddVault_Click"/>
-                                <Button Name="RemoveVaultButton" Content="Remove Vault Folder" Width="150" Height="35" 
-                                        Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,10,0" Click="RemoveVault_Click"/>
-                                <Button Name="SetDefaultVaultButton" Content="Set Default Vault" Width="130" Height="35" 
-                                        Style="{StaticResource ActionButtonStyle}" Click="SetDefaultVault_Click"/>
-                            </StackPanel>
-                        </StackPanel>
-                    </Border>
-                    
                     <!-- Protection Control Section -->
                     <Border CornerRadius="15" Padding="25" Margin="0,0,0,15" Background="#FFF8FEFE">
                         <Border.Effect>
@@ -232,7 +213,7 @@
                             </Border>
                             
                             <!-- Password Prompt Settings -->
-                            <Border Background="#FFF8F9FA" CornerRadius="8" Padding="15">
+                            <Border Background="#FFF8F9FA" CornerRadius="8" Padding="15" Margin="0,0,0,15">
                                 <StackPanel>
                                     <TextBlock Text="Password prompt settings (per outbound action):" 
                                                FontWeight="SemiBold" Margin="0,0,0,10" Foreground="#FF2C5F5F"/>
@@ -246,49 +227,91 @@
                                     </UniformGrid>
                                 </StackPanel>
                             </Border>
+                            
+                            <!-- Temporary Clipboard Authorization Duration -->
+                            <Border Background="#FFECF0F1" CornerRadius="8" Padding="15">
+                                <StackPanel>
+                                    <TextBlock Text="Temporary content copy-paste authorization duration:" 
+                                               FontWeight="SemiBold" Margin="0,0,0,10" Foreground="#FF2C5F5F"/>
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="Duration:" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                        <TextBox Name="ClipboardDurationTextBox" Width="80" Height="30" 
+                                                 Text="60" Padding="8" FontSize="12" VerticalAlignment="Center"/>
+                                        <TextBlock Text="minutes" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                                        <TextBlock Text="(Default: 5 minutes)" VerticalAlignment="Center" 
+                                                   Margin="10,0,0,0" FontSize="11" Foreground="#FF7F8C8D"/>
+                                    </StackPanel>
+                                    <TextBlock Text="Sets how long temporary clipboard access authorization lasts when 'Allow Temporarily' is selected." 
+                                               FontSize="11" Foreground="#FF7F8C8D" Margin="0,8,0,0" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </Border>
                         </StackPanel>
                     </Border>
                     
-                    <!-- Exclusions Section -->
+                    <!-- General Section -->
                     <Border CornerRadius="15" Padding="25" Margin="0,0,0,15" Background="#FFF8FEFE">
                         <Border.Effect>
                             <DropShadowEffect Color="#FF008080" Opacity="0.1" ShadowDepth="2" BlurRadius="8"/>
                         </Border.Effect>
                         <StackPanel>
-                            <TextBlock Text="Exclusions" FontSize="18" FontWeight="SemiBold" 
+                            <TextBlock Text="General" FontSize="18" FontWeight="SemiBold" 
                                        Foreground="#FF2C5F5F" Margin="0,0,0,15"/>
+                            <CheckBox Name="LaunchAtStartupCheckBox" Content="Launch Taktis Lite DLP at system startup" 
+                                      Margin="0,0,0,10" IsChecked="True"/>
+                            <CheckBox Name="RequirePasswordSettingsCheckBox" Content="Require password to open Settings" 
+                                      Margin="0,0,0,15" IsChecked="True"/>
                             
-                            <!-- Add Exclusion Input -->
-                            <StackPanel Orientation="Horizontal" Margin="0,0,0,15">
-                                <TextBox Name="ExclusionTextBox" Width="400" Height="35" 
-                                         Text="Add process/application to bypass DLP (e.g., backup software)"
-                                         Foreground="#FF999999" Padding="10,8" FontSize="14"
-                                         GotFocus="ExclusionTextBox_GotFocus" LostFocus="ExclusionTextBox_LostFocus"/>
-                                <Button Name="AddExclusionButton" Content="Add" Width="80" Height="35" 
-                                        Style="{StaticResource ActionButtonStyle}" Margin="10,0,0,0" Click="AddExclusion_Click"/>
-                            </StackPanel>
-                            
-                            <!-- Exclusions List -->
+                            <!-- Password Management -->
                             <Border Background="#FFF8F9FA" CornerRadius="8" Padding="15">
-                                <StackPanel Name="ExclusionsListPanel">
-                                    <Grid Margin="0,0,0,8">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="Auto"/>
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock Text="BackupSoftware.exe" Grid.Column="0" VerticalAlignment="Center"/>
-                                        <Button Content="Remove" Grid.Column="1" Width="70" Height="25" 
-                                                Style="{StaticResource DangerButtonStyle}" FontSize="11"/>
-                                    </Grid>
-                                    <Grid Margin="0,0,0,8">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="Auto"/>
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock Text="TrustedApp.exe" Grid.Column="0" VerticalAlignment="Center"/>
-                                        <Button Content="Remove" Grid.Column="1" Width="70" Height="25" 
-                                                Style="{StaticResource DangerButtonStyle}" FontSize="11"/>
-                                    </Grid>
+                                <StackPanel>
+                                    <TextBlock Text="Password Management" FontWeight="SemiBold" Margin="0,0,0,10" Foreground="#FF2C5F5F"/>
+                                    
+                                    <!-- Password Status Display -->
+                                    <TextBlock Name="PasswordStatusText" Text="No password set" 
+                                               FontSize="12" Foreground="#FF7F8C8D" Margin="0,0,0,10"/>
+                                    
+                                    <!-- Set Password Section (visible when no password is set) -->
+                                    <StackPanel Name="SetPasswordPanel" Visibility="Visible">
+                                        <TextBlock Text="Set Password:" FontWeight="SemiBold" Margin="0,0,0,5" Foreground="#FF2C5F5F"/>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                            <PasswordBox Name="NewPasswordBox" Width="200" Height="30" Margin="0,0,10,0"/>
+                                            <PasswordBox Name="ConfirmPasswordBox" Width="200" Height="30" Margin="0,0,10,0" 
+                                                         ToolTip="Confirm password"/>
+                                            <Button Name="SetPasswordButton" Content="Set Password" Width="100" Height="30" 
+                                                    Style="{StaticResource ActionButtonStyle}" Click="SetPassword_Click"/>
+                                        </StackPanel>
+                                        <TextBlock Text="Enter new password twice to confirm" 
+                                                   FontSize="11" Foreground="#FF7F8C8D" Margin="0,0,0,10" TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                    
+                                    <!-- Change Password Section (visible when password is set) -->
+                                    <StackPanel Name="ChangePasswordPanel" Visibility="Collapsed">
+                                        <TextBlock Text="Change Password:" FontWeight="SemiBold" Margin="0,0,0,5" Foreground="#FF2C5F5F"/>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
+                                            <TextBlock Text="Current:" Width="80" VerticalAlignment="Center"/>
+                                            <PasswordBox Name="CurrentPasswordBox" Width="200" Height="30" Margin="0,0,0,0"/>
+                                        </StackPanel>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
+                                            <TextBlock Text="New:" Width="80" VerticalAlignment="Center"/>
+                                            <PasswordBox Name="ChangeNewPasswordBox" Width="200" Height="30" Margin="0,0,0,0"/>
+                                        </StackPanel>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                            <TextBlock Text="Confirm:" Width="80" VerticalAlignment="Center"/>
+                                            <PasswordBox Name="ChangeConfirmPasswordBox" Width="200" Height="30" Margin="0,0,10,0"/>
+                                            <Button Name="ChangePasswordButton" Content="Change Password" Width="120" Height="30" 
+                                                    Style="{StaticResource ActionButtonStyle}" Click="ChangePassword_Click"/>
+                                        </StackPanel>
+                                        <TextBlock Text="Enter current password and new password twice to confirm" 
+                                                   FontSize="11" Foreground="#FF7F8C8D" Margin="0,0,0,10" TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                    
+                                    <!-- Forget Password Section -->
+                                    <StackPanel Name="ForgetPasswordPanel" Orientation="Horizontal" Visibility="Collapsed">
+                                        <Button Name="ForgetPasswordButton" Content="Forget Password" Width="120" Height="30" 
+                                                Style="{StaticResource DangerButtonStyle}" Click="ForgetPassword_Click" Margin="0,0,10,0"/>
+                                        <TextBlock Text="This will remove password protection permanently" 
+                                                   VerticalAlignment="Center" FontSize="11" Foreground="#FF7F8C8D" TextWrapping="Wrap"/>
+                                    </StackPanel>
                                 </StackPanel>
                             </Border>
                         </StackPanel>
@@ -332,18 +355,50 @@
                         </StackPanel>
                     </Border>
                     
-                    <!-- General Section -->
+                    <!-- Exclusions Section -->
                     <Border CornerRadius="15" Padding="25" Margin="0,0,0,15" Background="#FFF8FEFE">
                         <Border.Effect>
                             <DropShadowEffect Color="#FF008080" Opacity="0.1" ShadowDepth="2" BlurRadius="8"/>
                         </Border.Effect>
                         <StackPanel>
-                            <TextBlock Text="General" FontSize="18" FontWeight="SemiBold" 
+                            <TextBlock Text="Exclusions" FontSize="18" FontWeight="SemiBold" 
                                        Foreground="#FF2C5F5F" Margin="0,0,0,15"/>
-                            <CheckBox Name="LaunchAtStartupCheckBox" Content="Launch Taktis Lite DLP at system startup" 
-                                      Margin="0,0,0,10" IsChecked="True"/>
-                            <CheckBox Name="RequirePasswordSettingsCheckBox" Content="Require password to open Settings" 
-                                      Margin="0,0,0,10" IsChecked="True"/>
+                            
+                            <!-- Add Exclusion Input with Program Scanner -->
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,15">
+                                <TextBox Name="ExclusionTextBox" Width="300" Height="35" 
+                                         Text="Add process/application to bypass DLP (e.g., backup software)"
+                                         Foreground="#FF999999" Padding="10,8" FontSize="14"
+                                         GotFocus="ExclusionTextBox_GotFocus" LostFocus="ExclusionTextBox_LostFocus"/>
+                                <Button Name="AddExclusionButton" Content="Add" Width="60" Height="35" 
+                                        Style="{StaticResource ActionButtonStyle}" Margin="10,0,0,0" Click="AddExclusion_Click"/>
+                                <Button Name="ScanExclusionButton" Content="📁 Select .exe" Width="100" Height="35" 
+                                        Style="{StaticResource SecondaryButtonStyle}" Margin="10,0,0,0" Click="ScanExclusion_Click"/>
+                            </StackPanel>
+                            
+                            <!-- Exclusions List -->
+                            <Border Background="#FFF8F9FA" CornerRadius="8" Padding="15">
+                                <StackPanel Name="ExclusionsListPanel">
+                                    <Grid Margin="0,0,0,8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="BackupSoftware.exe" Grid.Column="0" VerticalAlignment="Center"/>
+                                        <Button Content="Remove" Grid.Column="1" Width="70" Height="25" 
+                                                Style="{StaticResource DangerButtonStyle}" FontSize="11"/>
+                                    </Grid>
+                                    <Grid Margin="0,0,0,8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="TrustedApp.exe" Grid.Column="0" VerticalAlignment="Center"/>
+                                        <Button Content="Remove" Grid.Column="1" Width="70" Height="25" 
+                                                Style="{StaticResource DangerButtonStyle}" FontSize="11"/>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
                         </StackPanel>
                     </Border>
                     
@@ -359,6 +414,83 @@
                                     Style="{StaticResource ActionButtonStyle}" HorizontalAlignment="Left" Click="TestBlock_Click"/>
                             <TextBlock Text="Use this to verify prompt behavior and ensure protection is working correctly." 
                                        FontSize="12" Foreground="#FF7F8C8D" Margin="0,10,0,0" TextWrapping="Wrap"/>
+                        </StackPanel>
+                    </Border>
+                    
+                    <!-- Process Management Section -->
+                    <Border CornerRadius="15" Padding="25" Margin="0,0,0,15" Background="#FFF8FEFE">
+                        <Border.Effect>
+                            <DropShadowEffect Color="#FF008080" Opacity="0.1" ShadowDepth="2" BlurRadius="8"/>
+                        </Border.Effect>
+                        <StackPanel>
+                            <TextBlock Text="Process Management" FontSize="18" FontWeight="SemiBold" 
+                                       Foreground="#FF2C5F5F" Margin="0,0,0,15"/>
+                            
+                            <!-- File Processes Blacklist -->
+                            <Border Background="#FFF8F9FA" CornerRadius="8" Padding="15" Margin="0,0,0,15">
+                                <StackPanel>
+                                    <TextBlock Text="File Processes (blacklist)" FontWeight="SemiBold" Margin="0,0,0,10" Foreground="#FF2C5F5F"/>
+                                    <TextBlock Text="Processes flagged during file access monitoring" FontSize="12" Foreground="#FF7F8C8D" Margin="0,0,0,10" TextWrapping="Wrap"/>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                        <TextBox Name="FileProcessBlacklistTextBox" Width="300" Height="30" 
+                                                 Padding="8" FontSize="12" Text="Add process name..."
+                                                 Foreground="#FF999999" GotFocus="ProcessTextBox_GotFocus" LostFocus="ProcessTextBox_LostFocus"/>
+                                        <Button Name="AddFileProcessBlacklistButton" Content="Add" Width="60" Height="30" 
+                                                Style="{StaticResource ActionButtonStyle}" Margin="10,0,10,0" Click="AddFileProcessBlacklist_Click"/>
+                                        <Button Name="ScanFileProcessBlacklistButton" Content="📁 Browse" Width="80" Height="30" 
+                                                Style="{StaticResource SecondaryButtonStyle}" Click="ScanFileProcessBlacklist_Click"/>
+                                    </StackPanel>
+                                    <ScrollViewer Name="FileProcessBlacklistScroll" Height="120" VerticalScrollBarVisibility="Auto">
+                                        <StackPanel Name="FileProcessBlacklistPanel">
+                                            <!-- Dynamic content -->
+                                        </StackPanel>
+                                    </ScrollViewer>
+                                </StackPanel>
+                            </Border>
+                            
+                            <!-- File Handlers Monitoring List -->
+                            <Border Background="#FFF8F9FA" CornerRadius="8" Padding="15" Margin="0,0,0,15">
+                                <StackPanel>
+                                    <TextBlock Text="File Processes (monitoring list)" FontWeight="SemiBold" Margin="0,0,0,10" Foreground="#FF2C5F5F"/>
+                                    <TextBlock Text="Processes monitored for file handling activities" FontSize="12" Foreground="#FF7F8C8D" Margin="0,0,0,10" TextWrapping="Wrap"/>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                        <TextBox Name="FileHandlerMonitoringTextBox" Width="300" Height="30" 
+                                                 Padding="8" FontSize="12" Text="Add process name..."
+                                                 Foreground="#FF999999" GotFocus="ProcessTextBox_GotFocus" LostFocus="ProcessTextBox_LostFocus"/>
+                                        <Button Name="AddFileHandlerMonitoringButton" Content="Add" Width="60" Height="30" 
+                                                Style="{StaticResource ActionButtonStyle}" Margin="10,0,10,0" Click="AddFileHandlerMonitoring_Click"/>
+                                        <Button Name="ScanFileHandlerMonitoringButton" Content="📁 Browse" Width="80" Height="30" 
+                                                Style="{StaticResource SecondaryButtonStyle}" Click="ScanFileHandlerMonitoring_Click"/>
+                                    </StackPanel>
+                                    <ScrollViewer Name="FileHandlerMonitoringScroll" Height="120" VerticalScrollBarVisibility="Auto">
+                                        <StackPanel Name="FileHandlerMonitoringPanel">
+                                            <!-- Dynamic content -->
+                                        </StackPanel>
+                                    </ScrollViewer>
+                                </StackPanel>
+                            </Border>
+                            
+                            <!-- Clipboard Vault Processes Blacklist -->
+                            <Border Background="#FFF8F9FA" CornerRadius="8" Padding="15">
+                                <StackPanel>
+                                    <TextBlock Text="Clipboard Vault Processes (blacklist)" FontWeight="SemiBold" Margin="0,0,0,10" Foreground="#FF2C5F5F"/>
+                                    <TextBlock Text="Processes flagged during clipboard monitoring" FontSize="12" Foreground="#FF7F8C8D" Margin="0,0,0,10" TextWrapping="Wrap"/>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                        <TextBox Name="ClipboardProcessBlacklistTextBox" Width="300" Height="30" 
+                                                 Padding="8" FontSize="12" Text="Add process name..."
+                                                 Foreground="#FF999999" GotFocus="ProcessTextBox_GotFocus" LostFocus="ProcessTextBox_LostFocus"/>
+                                        <Button Name="AddClipboardProcessBlacklistButton" Content="Add" Width="60" Height="30" 
+                                                Style="{StaticResource ActionButtonStyle}" Margin="10,0,10,0" Click="AddClipboardProcessBlacklist_Click"/>
+                                        <Button Name="ScanClipboardProcessBlacklistButton" Content="📁 Browse" Width="80" Height="30" 
+                                                Style="{StaticResource SecondaryButtonStyle}" Click="ScanClipboardProcessBlacklist_Click"/>
+                                    </StackPanel>
+                                    <ScrollViewer Name="ClipboardProcessBlacklistScroll" Height="120" VerticalScrollBarVisibility="Auto">
+                                        <StackPanel Name="ClipboardProcessBlacklistPanel">
+                                            <!-- Dynamic content -->
+                                        </StackPanel>
+                                    </ScrollViewer>
+                                </StackPanel>
+                            </Border>
                         </StackPanel>
                     </Border>
                     
@@ -391,7 +523,7 @@
                         <StackPanel Grid.Column="1" Orientation="Horizontal">
                             <Button Name="CancelButton" Content="Cancel" Width="80" Height="35" 
                                     Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,10,0" Click="Cancel_Click"/>
-                            <Button Name="ApplyButton" Content="Apply Changes" Width="120" Height="35" 
+                            <Button Name="ApplyButton" Content="Save Changes" Width="120" Height="35" 
                                     Style="{StaticResource ActionButtonStyle}" Click="Apply_Click"/>
                         </StackPanel>
                     </Grid>

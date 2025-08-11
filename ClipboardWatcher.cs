@@ -1,0 +1,750 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Forms;
+using System.Windows.Interop;
+using TaktisLiteDLP;
+
+namespace Taktis_Lite_DLP
+{
+    /// <summary>
+    /// Monitors clipboard operations to prevent unauthorized copying of data from the secure vault.
+    /// Uses Windows API hooks to intercept clipboard changes and validate context.
+    /// </summary>
+    public class ClipboardWatcher : IDisposable
+    {
+        #region Windows API Declarations
+        // Constants for clipboard monitoring
+        private const int WM_CLIPBOARDUPDATE = 0x031D;
+        
+        // Windows API functions for clipboard monitoring
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool AddClipboardFormatListener(IntPtr hwnd);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool RemoveClipboardFormatListener(IntPtr hwnd);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetClipboardOwner();
+
+        [DllImport("user32.dll")]
+        private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+
+        [DllImport("kernel32.dll")]
+        private static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, uint dwProcessId);
+
+        [DllImport("psapi.dll")]
+        private static extern uint GetModuleFileNameEx(IntPtr hProcess, IntPtr hModule, 
+            [Out] StringBuilder lpBaseName, [In] [MarshalAs(UnmanagedType.U4)] int nSize);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool CloseHandle(IntPtr hObject);
+
+        private const uint PROCESS_QUERY_INFORMATION = 0x0400;
+        private const uint PROCESS_VM_READ = 0x0010;
+        #endregion
+
+        #region Private Fields
+        private IntPtr _windowHandle;
+        private HwndSource _hwndSource = null!;
+        private string _vaultPath;
+        private bool _isMonitoring;
+        private HashSet<string> _authorizedProcesses;
+        private Logger _logger;
+        private SettingsManager _settingsManager;
+        private bool _disposed = false;
+
+        // Event for clipboard violations
+        public event EventHandler<ClipboardViolationEventArgs>? ClipboardViolationDetected;
+        #endregion
+
+        #region Constructor and Initialization
+        /// <summary>
+        /// Initializes the ClipboardWatcher with the specified vault path and logger.
+        /// </summary>
+        /// <param name="vaultPath">Path to the secure vault folder</param>
+        /// <param name="logger">Logger instance for recording events</param>
+        public ClipboardWatcher(string vaultPath, Logger logger, SettingsManager? settingsManager = null)
+        {
+            _vaultPath = vaultPath ?? throw new ArgumentNullException(nameof(vaultPath));
+            _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+            _settingsManager = settingsManager ?? SettingsManager.Instance;
+            _authorizedProcesses = new HashSet<string>();
+            
+            InitializeWindowHandle();
+        }
+
+        /// <summary>
+        /// Creates a hidden window handle for receiving clipboard notifications.
+        /// This is required because clipboard monitoring needs a window handle.
+        /// </summary>
+        private void InitializeWindowHandle()
+        {
+            try
+            {
+                // Create a hidden window for clipboard notifications
+                var windowParams = new HwndSourceParameters("ClipboardWatcher")
+                {
+                    Height = 0,
+                    Width = 0,
+                    PositionX = 0,
+                    PositionY = 0,
+                    WindowStyle = unchecked((int)0x80000000) // WS_POPUP - hidden window
+                };
+
+                _hwndSource = new HwndSource(windowParams);
+                _windowHandle = _hwndSource.Handle;
+                _hwndSource.AddHook(WndProc);
+
+                _logger?.LogEvent($"ClipboardWatcher initialized with window handle: {_windowHandle}", "ClipboardWatcher");
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error initializing ClipboardWatcher window handle: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+                throw;
+            }
+        }
+        #endregion
+
+        #region Public Methods
+        /// <summary>
+        /// Starts monitoring clipboard operations.
+        /// Registers this window to receive clipboard update notifications.
+        /// </summary>
+        public async Task StartMonitoringAsync()
+        {
+            if (_isMonitoring || _windowHandle == IntPtr.Zero)
+                return;
+
+            try
+            {
+                // Register for clipboard format change notifications
+                bool success = AddClipboardFormatListener(_windowHandle);
+                if (!success)
+                {
+                    int error = Marshal.GetLastWin32Error();
+                    throw new InvalidOperationException($"Failed to register clipboard listener. Error: {error}");
+                }
+
+                _isMonitoring = true;
+                _logger?.LogEvent("ClipboardWatcher monitoring started successfully", "ClipboardWatcher");
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error starting clipboard monitoring: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Stops monitoring clipboard operations and unregisters the listener.
+        /// </summary>
+        public async Task StopMonitoringAsync()
+        {
+            if (!_isMonitoring || _windowHandle == IntPtr.Zero)
+                return;
+
+            try
+            {
+                RemoveClipboardFormatListener(_windowHandle);
+                _isMonitoring = false;
+                _logger?.LogEvent("ClipboardWatcher monitoring stopped", "ClipboardWatcher");
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error stopping clipboard monitoring: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+            }
+        }
+
+        /// <summary>
+        /// Adds a process to the list of authorized processes.
+        /// These processes are allowed to copy data from the vault.
+        /// </summary>
+        /// <param name="processPath">Full path to the process executable</param>
+        public void AddAuthorizedProcess(string processPath)
+        {
+            if (!string.IsNullOrEmpty(processPath))
+            {
+                lock (_authorizedProcesses)
+                {
+                    _authorizedProcesses.Add(processPath.ToLowerInvariant());
+                }
+            }
+        }
+
+        /// <summary>
+        /// Removes a process from the authorized list.
+        /// </summary>
+        /// <param name="processPath">Full path to the process executable</param>
+        public void RemoveAuthorizedProcess(string processPath)
+        {
+            if (!string.IsNullOrEmpty(processPath))
+            {
+                lock (_authorizedProcesses)
+                {
+                    _authorizedProcesses.Remove(processPath.ToLowerInvariant());
+                }
+            }
+        }
+        #endregion
+
+        #region Private Methods - Core Logic
+        /// <summary>
+        /// Windows message processor - handles clipboard update notifications.
+        /// This is called whenever the clipboard content changes.
+        /// </summary>
+        /// <param name="hwnd">Window handle</param>
+        /// <param name="msg">Message type</param>
+        /// <param name="wParam">Message parameter</param>
+        /// <param name="lParam">Message parameter</param>
+        /// <param name="handled">Whether message was handled</param>
+        /// <returns>Result of message processing</returns>
+        private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            if (msg == WM_CLIPBOARDUPDATE && _isMonitoring)
+            {
+                // Handle clipboard change asynchronously to avoid blocking the UI thread
+                Task.Run(async () => await HandleClipboardChangeAsync());
+                handled = true;
+            }
+
+            return IntPtr.Zero;
+        }
+
+        /// <summary>
+        /// Handles clipboard change events by analyzing the source process and context.
+        /// Determines if the clipboard operation should be allowed or blocked.
+        /// </summary>
+        private async Task HandleClipboardChangeAsync()
+        {
+            try
+            {
+                // Get the window that owns the clipboard (the process that copied data)
+                IntPtr clipboardOwner = GetClipboardOwner();
+                if (clipboardOwner == IntPtr.Zero)
+                    return;
+
+                // Get the process ID and details of the clipboard owner
+                uint processId;
+                GetWindowThreadProcessId(clipboardOwner, out processId);
+
+                string processPath = await GetProcessPathAsync(processId);
+                if (string.IsNullOrEmpty(processPath))
+                    return;
+
+                    // Skip our own process and development environments
+                    if (processId == GetCurrentProcessId() || IsSelfOrParentProcess(processPath))
+                        return;
+                    
+                    // Check if the process is working with files in the vault
+                    bool isVaultRelated = await IsProcessAccessingVaultAsync(processId, processPath);
+                    
+                    if (isVaultRelated)
+                {
+                    _logger?.LogEvent($"Clipboard activity detected from vault-related process: {processPath}", "ClipboardWatcher");
+                    
+                    // Check if this is an authorized process or if we need to prompt
+                    if (!IsAuthorizedProcess(processPath))
+                    {
+                        var clipboardContent = await GetClipboardContentSummaryAsync();
+                        var accessedFile = await GetAccessedVaultFileAsync(processPath, processId);
+                        var operationType = await DetermineOperationTypeAsync();
+                        
+                        // Trigger violation event for UI handling
+                        ClipboardViolationDetected?.Invoke(this, new ClipboardViolationEventArgs
+                        {
+                            SourceProcess = processPath,
+                            ProcessId = processId,
+                            ContentSummary = clipboardContent,
+                            Timestamp = DateTime.Now,
+                            VaultPath = _vaultPath,
+                            AccessedFilePath = accessedFile,
+                            OperationType = operationType
+                        });
+
+                        _logger?.LogEvent($"CLIPBOARD VIOLATION: Process {processPath} attempted to copy data from vault file: {accessedFile ?? "Unknown"}", "ClipboardWatcher", LogLevel.Warning);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error handling clipboard change: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+            }
+        }
+
+        /// <summary>
+        /// Gets the executable path of a process by its ID.
+        /// </summary>
+        /// <param name="processId">Process ID to query</param>
+        /// <returns>Full path to the process executable, or null if not found</returns>
+        private async Task<string> GetProcessPathAsync(uint processId)
+        {
+            IntPtr processHandle = IntPtr.Zero;
+            try
+            {
+                // Open process handle with query permissions
+                processHandle = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, false, processId);
+                if (processHandle == IntPtr.Zero)
+                    return null;
+
+                // Get the executable file name
+                var pathBuffer = new StringBuilder(1024);
+                uint result = GetModuleFileNameEx(processHandle, IntPtr.Zero, pathBuffer, pathBuffer.Capacity);
+                
+                return result > 0 ? pathBuffer.ToString() : null;
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error getting process path for PID {processId}: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+                return null;
+            }
+            finally
+            {
+                if (processHandle != IntPtr.Zero)
+                    CloseHandle(processHandle);
+            }
+        }
+
+        /// <summary>
+        /// Determines if a process is currently accessing or has recently accessed vault files.
+        /// This helps identify if clipboard operations are vault-related.
+        /// </summary>
+        /// <param name="processId">Process ID to check</param>
+        /// <param name="processPath">Path to the process executable</param>
+        /// <returns>True if the process is accessing vault files</returns>
+        private async Task<bool> IsProcessAccessingVaultAsync(uint processId, string processPath)
+        {
+            try
+            {
+                // Phase 2: Heuristic detection - reactive approach with process monitoring
+                // TODO Phase 3: Add real-time clipboard access interception with enhanced context validation
+                // TODO Phase 4: Implement actual file handle enumeration and vault file correlation
+                // Get the process instance
+                using (var process = Process.GetProcessById(unchecked((int)processId)))
+                {
+                    // Check if the process has any open file handles in the vault directory
+                    // This is a simplified check - in production, you might want more sophisticated detection
+                    
+                    // Check current working directory
+                    try
+                    {
+                        string workingDir = process.StartInfo.WorkingDirectory;
+                        if (!string.IsNullOrEmpty(workingDir) && workingDir.StartsWith(_vaultPath, StringComparison.OrdinalIgnoreCase))
+                            return true;
+                    }
+                    catch { /* Ignore access denied errors */ }
+
+                    // Enhanced process detection - addresses Issue #1 by being more precise
+                    // and Issue #4 by adding LibreOffice support
+                    string processName = Path.GetFileNameWithoutExtension(processPath).ToLowerInvariant();
+                    
+                    // Get configurable list of clipboard vault processes from settings
+                    var vaultProcesses = _settingsManager.CurrentSettings.ClipboardVaultProcessesBlacklist;
+                    
+                    // Check if process is known to handle files
+                    bool isKnownFileHandler = vaultProcesses.Any(p => processName.Contains(p));
+                    
+                    if (isKnownFileHandler)
+                    {
+                        // Additional verification - check if process has recently interacted with vault files
+                        return await HasRecentVaultFileInteraction(process).ConfigureAwait(false);
+                    }
+                }
+
+                return false;
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error checking vault access for process {processId}: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+                return false; // Assume not vault-related if we can't determine
+            }
+        }
+
+        /// <summary>
+        /// Checks if a process is in the authorized list for vault operations.
+        /// </summary>
+        /// <param name="processPath">Full path to the process executable</param>
+        /// <returns>True if the process is authorized</returns>
+        private bool IsAuthorizedProcess(string processPath)
+        {
+            if (string.IsNullOrEmpty(processPath))
+                return false;
+
+            lock (_authorizedProcesses)
+            {
+                return _authorizedProcesses.Contains(processPath.ToLowerInvariant());
+            }
+        }
+
+        /// <summary>
+        /// Checks if a process is the current application or a parent/development process that should be excluded.
+        /// This prevents the application from flagging itself or its development environment.
+        /// </summary>
+        /// <param name="processPath">Path to the process executable</param>
+        /// <returns>True if it's a self or parent process that should be excluded</returns>
+        private bool IsSelfOrParentProcess(string processPath)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(processPath))
+                    return false;
+
+                // Get the current application's executable path
+                string currentAppPath = System.Diagnostics.Process.GetCurrentProcess().MainModule?.FileName;
+                if (!string.IsNullOrEmpty(currentAppPath) && 
+                    string.Equals(processPath, currentAppPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+
+                // Check if it's a development environment that might be running this application
+                string processName = Path.GetFileNameWithoutExtension(processPath).ToLowerInvariant();
+                var developmentProcesses = new[] { "code", "devenv", "visual studio", "vstestconsole" };
+                
+                if (Array.Exists(developmentProcesses, p => processName.Contains(p)))
+                {
+                    // Additional check: see if this development process has our application as a child process
+                    // This is a heuristic to avoid false exclusions
+                    try
+                    {
+                        var currentProcess = System.Diagnostics.Process.GetCurrentProcess();
+                        var allProcesses = System.Diagnostics.Process.GetProcesses();
+                        
+                        // Check if any process with our name is running (indicating we're in development)
+                        bool ourAppIsRunning = Array.Exists(allProcesses, 
+                            p => p.ProcessName.Equals(currentProcess.ProcessName, StringComparison.OrdinalIgnoreCase));
+                        
+                        if (ourAppIsRunning)
+                        {
+                            _logger?.LogEvent($"Excluding development process from clipboard monitoring: {processPath}", "ClipboardWatcher");
+                            return true;
+                        }
+                    }
+                    catch { /* Ignore errors in parent process detection */ }
+                }
+
+                return false;
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error in clipboard self-exclusion check: {ex.Message}", "ClipboardWatcher");
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Gets the current process ID.
+        /// </summary>
+        /// <returns>Current process ID</returns>
+        private uint GetCurrentProcessId()
+        {
+            return (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
+        }
+
+        /// <summary>
+        /// Checks if a process has recently interacted with files in the vault
+        /// This helps reduce false positives by only flagging processes that have actually accessed vault content
+        /// Addresses Issue #2 - False clipboard alerts on non-vault files
+        /// </summary>
+        /// <param name="process">Process to check</param>
+        /// <returns>True if the process has recently accessed vault files</returns>
+        private async Task<bool> HasRecentVaultFileInteraction(Process process)
+        {
+            try
+            {
+                // Issue #2: More strict checking - only trigger if we can definitively prove vault interaction
+                bool hasVaultInteraction = false;
+                
+                // Check if the process's main window title contains vault path or vault file names
+                string mainWindowTitle = process.MainWindowTitle;
+                if (!string.IsNullOrEmpty(mainWindowTitle))
+                {
+                    // Check if window title contains vault path
+                    if (mainWindowTitle.Contains(Path.GetFileName(_vaultPath), StringComparison.OrdinalIgnoreCase))
+                    {
+                        _logger?.LogEvent($"Vault interaction detected via window title vault path: {mainWindowTitle}", "ClipboardWatcher");
+                        hasVaultInteraction = true;
+                    }
+                    
+                    // Check if window title contains any vault file references
+                    if (!hasVaultInteraction)
+                    {
+                        try
+                        {
+                            var vaultFiles = Directory.GetFiles(_vaultPath, "*", SearchOption.AllDirectories)
+                                                     .Take(20) // Check more files for better detection
+                                                     .Select(f => Path.GetFileNameWithoutExtension(f));
+                            
+                            foreach (var fileName in vaultFiles)
+                            {
+                                if (!string.IsNullOrEmpty(fileName) && 
+                                    mainWindowTitle.Contains(fileName, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    _logger?.LogEvent($"Vault interaction detected via window title file name: {fileName}", "ClipboardWatcher");
+                                    hasVaultInteraction = true;
+                                    break;
+                                }
+                            }
+                        }
+                        catch
+                        {
+                            // Ignore errors accessing vault directory
+                        }
+                    }
+                }
+                
+                // Issue #2: Additional check - look at process working directory
+                if (!hasVaultInteraction)
+                {
+                    try
+                    {
+                        string workingDir = process.StartInfo.WorkingDirectory;
+                        if (!string.IsNullOrEmpty(workingDir) && 
+                            workingDir.StartsWith(_vaultPath, StringComparison.OrdinalIgnoreCase))
+                        {
+                            _logger?.LogEvent($"Vault interaction detected via working directory: {workingDir}", "ClipboardWatcher");
+                            hasVaultInteraction = true;
+                        }
+                    }
+                    catch
+                    {
+                        // Ignore access denied errors
+                    }
+                }
+                
+                // Issue #2: Be more conservative - don't assume vault interaction for file handlers
+                // unless we have evidence
+                if (!hasVaultInteraction)
+                {
+                    _logger?.LogEvent($"No vault interaction detected for process {process.ProcessName} - skipping alert", "ClipboardWatcher");
+                    return false; // Changed from true to false to prevent false positives
+                }
+                
+                return hasVaultInteraction;
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error checking vault file interaction for process {process.Id}: {ex.Message}", "ClipboardWatcher", LogLevel.Warning);
+                return false; // Changed from true to false to prevent false positives on error
+            }
+        }
+        
+        /// <summary>
+        /// Gets the specific vault file being accessed by a process (if determinable).
+        /// Issue #1: Show the actual file path instead of just process name.
+        /// </summary>
+        /// <param name="processPath">Path to the process executable</param>
+        /// <param name="processId">Process ID</param>
+        /// <returns>Path to the accessed file, or null if not determinable</returns>
+        private async Task<string?> GetAccessedVaultFileAsync(string processPath, uint processId)
+        {
+            try
+            {
+                using (var process = Process.GetProcessById(unchecked((int)processId)))
+                {
+                    // Check if the window title contains a file name
+                    string mainWindowTitle = process.MainWindowTitle;
+                    if (!string.IsNullOrEmpty(mainWindowTitle))
+                    {
+                        // Look for vault files in the window title
+                        try
+                        {
+                            var vaultFiles = Directory.GetFiles(_vaultPath, "*", SearchOption.AllDirectories);
+                            foreach (var filePath in vaultFiles)
+                            {
+                                string fileName = Path.GetFileNameWithoutExtension(filePath);
+                                if (!string.IsNullOrEmpty(fileName) && 
+                                    mainWindowTitle.Contains(fileName, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    return filePath;
+                                }
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            _logger?.LogEvent($"Error checking vault files for {processPath}: {ex.Message}", "ClipboardWatcher", LogLevel.Warning);
+                        }
+                    }
+                    
+                    // If we can't determine the specific file, return a generic vault reference
+                    return _vaultPath;
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error getting accessed file for process {processId}: {ex.Message}", "ClipboardWatcher", LogLevel.Warning);
+                return null;
+            }
+        }
+        
+        /// <summary>
+        /// Determines the type of operation being performed based on clipboard content.
+        /// Issue #4: Provide better naming than "Unknown Copy Operation".
+        /// </summary>
+        /// <returns>Description of the operation type</returns>
+        private async Task<string> DetermineOperationTypeAsync()
+        {
+            try
+            {
+                return await Task.Run(() =>
+                {
+                    try
+                    {
+                        if (System.Windows.Forms.Clipboard.ContainsFileDropList())
+                        {
+                            var files = System.Windows.Forms.Clipboard.GetFileDropList();
+                            return $"File Copy Operation ({files.Count} file(s))";
+                        }
+                        else if (System.Windows.Forms.Clipboard.ContainsText())
+                        {
+                            return "Text Copy Operation";
+                        }
+                        else if (System.Windows.Forms.Clipboard.ContainsImage())
+                        {
+                            return "Image Copy Operation";
+                        }
+                        else
+                        {
+                            return "Data Copy Operation";
+                        }
+                    }
+                    catch
+                    {
+                        return "Copy Operation";
+                    }
+                });
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error determining operation type: {ex.Message}", "ClipboardWatcher", LogLevel.Warning);
+                return "Copy Operation";
+            }
+        }
+        
+        /// <summary>
+        /// Gets a summary of current clipboard content without exposing sensitive data.
+        /// This is used for logging purposes only.
+        /// </summary>
+        /// <returns>Safe summary of clipboard content</returns>
+        private async Task<string> GetClipboardContentSummaryAsync()
+        {
+            try
+            {
+                await Task.Delay(100); // Small delay to ensure clipboard is ready
+
+                // Phase 2: Basic content analysis for logging purposes only - no deep inspection
+                // TODO Phase 3: Add content fingerprinting and classification for better context understanding
+                // TODO Phase 4: Implement semantic analysis of clipboard content to determine sensitivity level
+                // Use STA thread for clipboard access to avoid threading issues
+                return await Task.Run(() =>
+                {
+                    try
+                    {
+                        if (System.Windows.Forms.Clipboard.ContainsFileDropList())
+                        {
+                            var files = System.Windows.Forms.Clipboard.GetFileDropList();
+                            return $"File list ({files.Count} files)";
+                        }
+                        else if (System.Windows.Forms.Clipboard.ContainsText())
+                        {
+                            string text = System.Windows.Forms.Clipboard.GetText();
+                            if (text.Length > 100)
+                                return $"Text content ({text.Length} characters)";
+                            else
+                                return "Text content (short)";
+                        }
+                        else if (System.Windows.Forms.Clipboard.ContainsImage())
+                        {
+                            return "Image content";
+                        }
+                        else
+                        {
+                            return "Unknown content type";
+                        }
+                    }
+                    catch
+                    {
+                        return "Unable to determine content";
+                    }
+                });
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error getting clipboard content summary: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+                return "Unable to determine content";
+            }
+        }
+        #endregion
+
+        #region IDisposable Implementation
+        /// <summary>
+        /// Releases all resources used by the ClipboardWatcher.
+        /// </summary>
+        public void Dispose()
+        {
+            Dispose(true);
+            GC.SuppressFinalize(this);
+        }
+
+        /// <summary>
+        /// Protected dispose method for proper cleanup.
+        /// </summary>
+        /// <param name="disposing">True if called from Dispose(), false if from finalizer</param>
+        protected virtual void Dispose(bool disposing)
+        {
+            if (!_disposed)
+            {
+                if (disposing)
+                {
+                    // Stop monitoring first
+                    if (_isMonitoring)
+                    {
+                        Task.Run(async () => await StopMonitoringAsync()).Wait(1000);
+                    }
+
+                    // Dispose managed resources
+                    _hwndSource?.RemoveHook(WndProc);
+                    _hwndSource?.Dispose();
+                    lock (_authorizedProcesses)
+                    {
+                        _authorizedProcesses?.Clear();
+                    }
+                }
+
+                _disposed = true;
+            }
+        }
+
+        /// <summary>
+        /// Finalizer to ensure cleanup even if Dispose is not called.
+        /// </summary>
+        ~ClipboardWatcher()
+        {
+            Dispose(false);
+        }
+        #endregion
+    }
+
+    /// <summary>
+    /// Event arguments for clipboard violation events.
+    /// Contains information about unauthorized clipboard operations.
+    /// </summary>
+    public class ClipboardViolationEventArgs : EventArgs
+    {
+        public string SourceProcess { get; set; } = null!;
+        public uint ProcessId { get; set; }
+        public string ContentSummary { get; set; } = null!;
+        public DateTime Timestamp { get; set; }
+        public string VaultPath { get; set; } = null!;
+        public string? AccessedFilePath { get; set; }
+        public string OperationType { get; set; } = "Copy Operation";
+    }
+}

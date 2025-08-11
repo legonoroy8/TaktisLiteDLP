@@ -1,5 +1,6 @@
 using System.Configuration;
 using System.Data;
+using System.Threading;
 using System.Windows;
 
 namespace TaktisLiteDLP
@@ -7,16 +8,44 @@ namespace TaktisLiteDLP
     /// <summary>
     /// Interaction logic for App.xaml
     /// This class handles application-level events and configuration
+    /// Issue #3: Prevents multiple instances of TaktisLiteDLP from running
     /// </summary>
     public partial class App : Application
     {
+        #region Single Instance Handling
+        
+        /// <summary>
+        /// Mutex used to ensure only one instance of the application runs at a time
+        /// </summary>
+        private static Mutex? _singleInstanceMutex;
+        private const string MUTEX_NAME = "TaktisLiteDLP_SingleInstance_Mutex";
+        
+        #endregion
         /// <summary>
         /// Application startup event handler
         /// Called when the application starts up
+        /// Issue #3: Implements single instance logic
         /// </summary>
         /// <param name="e">Startup event arguments</param>
         protected override void OnStartup(StartupEventArgs e)
         {
+            // Issue #3: Check for single instance before proceeding
+            if (!CheckSingleInstance())
+            {
+                // Another instance is already running
+                MessageBox.Show(
+                    "TaktisLite DLP is already running.\n\n" +
+                    "Only one instance of the application can run at a time for security reasons.\n\n" +
+                    "Please check your system tray or taskbar for the running instance.",
+                    "Application Already Running",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+                    
+                // Shutdown this instance
+                Shutdown(0);
+                return;
+            }
+            
             base.OnStartup(e);
             
             // Initialize any application-wide resources or settings here
@@ -24,12 +53,62 @@ namespace TaktisLiteDLP
         }
 
         /// <summary>
+        /// Checks if this is the only instance of the application running.
+        /// Issue #3: Single instance enforcement implementation
+        /// </summary>
+        /// <returns>True if this is the only instance, false if another instance is already running</returns>
+        private static bool CheckSingleInstance()
+        {
+            try
+            {
+                // Try to create or open the mutex
+                bool createdNew;
+                _singleInstanceMutex = new Mutex(true, MUTEX_NAME, out createdNew);
+                
+                if (createdNew)
+                {
+                    // This is the first instance
+                    return true;
+                }
+                else
+                {
+                    // Another instance is already running
+                    _singleInstanceMutex?.Close();
+                    _singleInstanceMutex = null;
+                    return false;
+                }
+            }
+            catch
+            {
+                // If there's an error creating the mutex, allow the application to run
+                // This ensures the application doesn't fail to start due to mutex issues
+                return true;
+            }
+        }
+        
+        /// <summary>
         /// Application exit event handler
         /// Called when the application is shutting down
+        /// Issue #3: Cleanup single instance mutex
         /// </summary>
         /// <param name="e">Exit event arguments</param>
         protected override void OnExit(ExitEventArgs e)
         {
+            try
+            {
+                // Issue #3: Clean up the single instance mutex
+                if (_singleInstanceMutex != null)
+                {
+                    _singleInstanceMutex.ReleaseMutex();
+                    _singleInstanceMutex.Close();
+                    _singleInstanceMutex = null;
+                }
+            }
+            catch
+            {
+                // Ignore cleanup errors to prevent application exit issues
+            }
+            
             // Cleanup code can go here
             // For example: dispose resources, save settings, etc.
             

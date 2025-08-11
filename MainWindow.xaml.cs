@@ -1,5 +1,6 @@
 using System;
 using System.Text;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
@@ -11,6 +12,9 @@ using System.Windows.Navigation;
 using System.Windows.Shapes;
 using Microsoft.Win32;
 using WinForms = System.Windows.Forms;
+using Taktis_Lite_DLP;
+using System.Collections.Generic;
+using System.IO;
 
 namespace TaktisLiteDLP
 {
@@ -27,6 +31,31 @@ namespace TaktisLiteDLP
         private VaultWatcher? _vaultWatcher;
         private Logger? _logger;
         private int _vaultActivityCount = 0;
+        
+        // Phase 2: Clipboard and File Access monitoring components
+        private ClipboardWatcher? _clipboardWatcher;
+        private FileAccessInterceptor? _fileAccessInterceptor;
+        private int _clipboardViolationCount = 0;
+        private int _fileAccessViolationCount = 0;
+        
+        // Settings integration
+        private SettingsManager _settingsManager;
+        
+        // Temporary authorization for "Allow Once" operations
+        private HashSet<string> _temporaryAuthorizations = new HashSet<string>();
+        
+        // UI state tracking
+        private bool _masterToggleEnabled = false;
+        
+        // File copy tracking for deletion (Issue #2 requirement)
+        private Dictionary<string, string> _pendingFileDeletions = new Dictionary<string, string>();
+        
+        // Dialog tracking to prevent multiple dialogs for same process (Issue #2)
+        private HashSet<string> _activeAuthorizationDialogs = new HashSet<string>();
+        
+        // Authorization result tracking for different types (Issues #3-5)
+        private Dictionary<string, AuthorizationResult> _processAuthorizations = new Dictionary<string, AuthorizationResult>();
+        private Dictionary<string, DateTime> _allowOnceTimestamps = new Dictionary<string, DateTime>();
 
         /// <summary>
         /// Constructor - initializes the main window
@@ -39,8 +68,18 @@ namespace TaktisLiteDLP
             _logger = new Logger();
             _logger.LogEvent("Taktis Lite DLP started", "MainWindow");
             
-            // Set initial state
-            UpdateProtectionStatus(false);
+            // Initialize settings management
+            _settingsManager = SettingsManager.Instance;
+            _settingsManager.SettingsChanged += OnSettingsChanged;
+            
+            // Set initial state based on settings
+            bool masterEnabled = _settingsManager.MasterSwitchEnabled;
+            _masterToggleEnabled = masterEnabled; // Sync internal state
+            
+            UpdateProtectionStatus(masterEnabled && !string.IsNullOrEmpty(_selectedVaultPath));
+            
+            // Update toggle UI to match settings state
+            UpdateToggleUI(masterEnabled);
             
             // Ensure window is centered on screen
             this.WindowStartupLocation = WindowStartupLocation.CenterScreen;
@@ -77,9 +116,16 @@ namespace TaktisLiteDLP
                 // Phase 1: Start vault monitoring
                 StartVaultWatcher(_selectedVaultPath);
                 
+                // Phase 2: Start clipboard and file access monitoring  
+                StartPhase2Monitoring(_selectedVaultPath);
+                
                 // Show confirmation message
-                MessageBox.Show($"Vault selected: {_selectedVaultPath}\n\nVault monitoring is now active.", 
-                              "Vault Protected", 
+                MessageBox.Show($"Vault selected: {_selectedVaultPath}\n\n" +
+                              $"✅ Vault folder monitoring (Phase 1)\n" +
+                              $"✅ Clipboard protection (Phase 2)\n" +
+                              $"✅ File access interception (Phase 2)\n\n" +
+                              $"Your vault is now fully protected!", 
+                              "Vault Protection Active", 
                               MessageBoxButton.OK, 
                               MessageBoxImage.Information);
             }
@@ -130,6 +176,86 @@ namespace TaktisLiteDLP
                               "Help Error", 
                               MessageBoxButton.OK, 
                               MessageBoxImage.Error);
+            }
+        }
+
+        /// <summary>
+        /// Event handler for the global protection toggle switch
+        /// Requirement #1: Integrate with settings master switch
+        /// </summary>
+        /// <param name="sender">The toggle switch grid</param>
+        /// <param name="e">Mouse event arguments</param>
+        private void MasterToggle_Click(object sender, MouseButtonEventArgs e)
+        {
+            try
+            {
+                bool intendedState = !_masterToggleEnabled;
+
+                // If turning off protection, require password
+                if (!intendedState && _settingsManager.IsPasswordSet())
+                {
+                    string operationDescription = "Turn off Taktis Lite DLP global protection";
+                    if (!PasswordPromptDialog.PromptForPassword(operationDescription, "System", _settingsManager, this))
+                    {
+                        // Password verification failed - do not change the state
+                        _logger?.LogEvent("Global protection toggle-off cancelled - password verification failed", "MainWindow");
+                        return;
+                    }
+                }
+                
+                // Toggle the state
+                _masterToggleEnabled = intendedState;
+                
+                // Update the settings manager (this will trigger the event handler)
+                _settingsManager.MasterSwitchEnabled = _masterToggleEnabled;
+                
+                // Update the toggle UI
+                UpdateToggleUI(_masterToggleEnabled);
+                
+                _logger?.LogEvent($"Global protection toggle changed to: {_masterToggleEnabled}", "MainWindow");
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error handling master toggle click: {ex.Message}", "MainWindow", LogLevel.Error);
+                MessageBox.Show($"Error changing protection state: {ex.Message}", "Toggle Error", 
+                              MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Updates the toggle switch UI to reflect current state
+        /// Modern animated toggle with smooth transitions
+        /// </summary>
+        /// <param name="enabled">Whether protection is enabled</param>
+        private void UpdateToggleUI(bool enabled)
+        {
+            try
+            {
+                var toggleBackground = (Border)FindName("MasterToggleBackground");
+                var toggleTransform = (TranslateTransform)FindName("MasterToggleTransform");
+                var toggleStatusText = (TextBlock)FindName("ToggleStatusText");
+                
+                if (toggleBackground != null && toggleTransform != null && toggleStatusText != null)
+                {
+                    if (enabled)
+                    {
+                        // Enabled state: Green background, circle moves right
+                        toggleBackground.Background = new SolidColorBrush(Color.FromRgb(0x4C, 0xAF, 0x50));
+                        toggleTransform.X = 32; // Move circle to the right
+                        toggleStatusText.Text = "Protection is active";
+                    }
+                    else
+                    {
+                        // Disabled state: Gray background, circle at left
+                        toggleBackground.Background = new SolidColorBrush(Color.FromRgb(0xCC, 0xCC, 0xCC));
+                        toggleTransform.X = 0; // Circle at left position
+                        toggleStatusText.Text = "Turn on vault protection";
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error updating toggle UI: {ex.Message}", "MainWindow", LogLevel.Error);
             }
         }
 
@@ -338,6 +464,799 @@ namespace TaktisLiteDLP
         
         #endregion
         
+        #region Phase 2: Clipboard and File Access Integration
+        
+        /// <summary>
+        /// Start Phase 2 monitoring: Clipboard and File Access interception
+        /// Implements safe user-mode monitoring avoiding risky system hooks
+        /// </summary>
+        /// <param name="vaultPath">Vault path to protect</param>
+        private void StartPhase2Monitoring(string vaultPath)
+        {
+            try
+            {
+                // Stop any existing Phase 2 components first
+                StopPhase2Monitoring();
+                
+                // Initialize clipboard monitoring (avoid interference with other apps)
+                StartClipboardWatcher(vaultPath);
+                
+                // Initialize file access monitoring (heuristic approach for safety)
+                StartFileAccessInterceptor(vaultPath);
+                
+                _logger?.LogEvent("Phase 2 monitoring started successfully", "MainWindow");
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error starting Phase 2 monitoring: {ex.Message}", "MainWindow", LogLevel.Error);
+                MessageBox.Show($"Warning: Some protection features may not be fully active.\n\nError: {ex.Message}",
+                              "Protection Warning", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+        
+        /// <summary>
+        /// Start clipboard monitoring with safe implementation
+        /// Follows 'What to Keep an Eye On' - ensure no interference with other apps
+        /// </summary>
+        /// <param name="vaultPath">Vault path to monitor</param>
+        private void StartClipboardWatcher(string vaultPath)
+        {
+            try
+            {
+                _clipboardWatcher = new ClipboardWatcher(vaultPath, _logger, _settingsManager);
+                
+                // Subscribe to clipboard violation events
+                _clipboardWatcher.ClipboardViolationDetected += OnClipboardViolation;
+                
+                // Start monitoring - using async to avoid blocking UI
+                Task.Run(async () =>
+                {
+                    try
+                    {
+                        await _clipboardWatcher.StartMonitoringAsync().ConfigureAwait(false);
+                        
+                        // Log success on main thread
+                        Dispatcher.Invoke(() =>
+                        {
+                            _logger?.LogEvent("Clipboard monitoring started", "MainWindow");
+                        });
+                    }
+                    catch (Exception ex)
+                    {
+                        // Handle async exceptions safely
+                        Dispatcher.Invoke(() =>
+                        {
+                            _logger?.LogEvent($"Async clipboard start error: {ex.Message}", "MainWindow", LogLevel.Error);
+                        });
+                    }
+                });
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error initializing clipboard watcher: {ex.Message}", "MainWindow", LogLevel.Error);
+                throw;
+            }
+        }
+        
+        /// <summary>
+        /// Start file access interception with heuristic approach
+        /// Safe user-mode implementation avoiding kernel hooks
+        /// </summary>
+        /// <param name="vaultPath">Vault path to protect</param>
+        private void StartFileAccessInterceptor(string vaultPath)
+        {
+            try
+            {
+                _fileAccessInterceptor = new FileAccessInterceptor(vaultPath, _logger, _settingsManager);
+                
+                // Subscribe to file access violation events
+                _fileAccessInterceptor.FileAccessViolationDetected += OnFileAccessViolation;
+                _fileAccessInterceptor.VaultFileAccessed += OnFileAccessAuthorized;
+                
+                // Start monitoring with optimized interval to prevent performance issues - using async
+                Task.Run(async () =>
+                {
+                    try
+                    {
+                        await _fileAccessInterceptor.StartMonitoringAsync().ConfigureAwait(false);
+                        
+                        // Log success on main thread
+                        Dispatcher.Invoke(() =>
+                        {
+                            _logger?.LogEvent("File access interception started", "MainWindow");
+                        });
+                    }
+                    catch (Exception ex)
+                    {
+                        // Handle async exceptions safely
+                        Dispatcher.Invoke(() =>
+                        {
+                            _logger?.LogEvent($"Async file access start error: {ex.Message}", "MainWindow", LogLevel.Error);
+                        });
+                    }
+                });
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error starting file access interceptor: {ex.Message}", "MainWindow", LogLevel.Error);
+                throw;
+            }
+        }
+        
+        /// <summary>
+        /// Stop all Phase 2 monitoring and clean up resources
+        /// Following cleanup guidelines for safe shutdown
+        /// </summary>
+        private void StopPhase2Monitoring()
+        {
+            // Stop clipboard monitoring
+            StopClipboardWatcher();
+            
+            // Stop file access monitoring
+            StopFileAccessInterceptor();
+            
+            _logger?.LogEvent("Phase 2 monitoring stopped", "MainWindow");
+        }
+        
+        /// <summary>
+        /// Stop clipboard monitoring safely
+        /// </summary>
+        private void StopClipboardWatcher()
+        {
+            try
+            {
+                if (_clipboardWatcher != null)
+                {
+                    // Unsubscribe from events to prevent memory leaks
+                    _clipboardWatcher.ClipboardViolationDetected -= OnClipboardViolation;
+                    
+                    // Dispose safely
+                    _clipboardWatcher.Dispose();
+                    _clipboardWatcher = null;
+                    
+                    _logger?.LogEvent("Clipboard monitoring stopped", "MainWindow");
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error stopping clipboard watcher: {ex.Message}", "MainWindow", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Stop file access monitoring safely
+        /// </summary>
+        private void StopFileAccessInterceptor()
+        {
+            try
+            {
+                if (_fileAccessInterceptor != null)
+                {
+                    // Unsubscribe from events
+                    _fileAccessInterceptor.FileAccessViolationDetected -= OnFileAccessViolation;
+                    _fileAccessInterceptor.VaultFileAccessed -= OnFileAccessAuthorized;
+                    
+                    // Dispose safely
+                    _fileAccessInterceptor.Dispose();
+                    _fileAccessInterceptor = null;
+                    
+                    _logger?.LogEvent("File access interception stopped", "MainWindow");
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error stopping file access interceptor: {ex.Message}", "MainWindow", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Handle clipboard violation events
+        /// Phase 2: Alert user and log unauthorized clipboard access
+        /// Enhanced with new clipboard authorization dialog and temporary permissions
+        /// </summary>
+        /// <param name="sender">ClipboardWatcher that detected the violation</param>
+        /// <param name="e">Violation event details</param>
+        private void OnClipboardViolation(object? sender, ClipboardViolationEventArgs e)
+        {
+            try
+            {
+                // Check if this process has temporary authorization
+                string processKey = $"{e.SourceProcess}_{e.ProcessId}";
+                if (_temporaryAuthorizations.Contains(processKey))
+                {
+                    _logger?.LogEvent($"Clipboard access allowed (temporary): {e.SourceProcess} (PID: {e.ProcessId})", "ClipboardWatcher", LogLevel.Info);
+                    return; // Allow the operation silently
+                }
+                
+                // Check if process is permanently authorized
+                if (_settingsManager.IsProcessAuthorized(e.SourceProcess))
+                {
+                    _logger?.LogEvent($"Clipboard access allowed (authorized): {e.SourceProcess} (PID: {e.ProcessId})", "ClipboardWatcher", LogLevel.Info);
+                    return; // Allow the operation silently
+                }
+                
+                // Update violation counter
+                _clipboardViolationCount++;
+                
+                // Log the violation with file information
+                string fileInfo = !string.IsNullOrEmpty(e.AccessedFilePath) ? $"File: {e.AccessedFilePath}" : "File: Unknown";
+                _logger?.LogEvent($"Clipboard violation detected: Process '{e.SourceProcess}' (PID: {e.ProcessId}) attempted to copy from vault. {fileInfo}. Operation: {e.OperationType}", "ClipboardWatcher", LogLevel.Warning);
+                
+                // Update UI on main thread (prevent cross-thread issues)
+                Dispatcher.Invoke(() =>
+                {
+                    // Show clipboard-specific authorization dialog
+                    var result = ClipboardAuthorizationDialog.ShowClipboardAuthorizationDialog(
+                        e.SourceProcess, 
+                        e.ProcessId, 
+                        e.OperationType,
+                        this);
+                    
+                    // Handle clipboard authorization result
+                    switch (result)
+                    {
+                        case ClipboardAuthorizationResult.AllowTemporarily:
+                            // Add temporary authorization for the configured duration
+                            _temporaryAuthorizations.Add(processKey);
+                            
+                            // Get duration from settings (in minutes)
+                            int durationMinutes = _settingsManager.CurrentSettings.TemporaryClipboardAuthorizationDurationMinutes;
+                            
+                            _logger?.LogEvent($"Process '{e.SourceProcess}' temporarily authorized for clipboard access for {durationMinutes} minutes", "MainWindow");
+                            
+                            // Remove temporary authorization after the configured duration
+                            Task.Delay(TimeSpan.FromMinutes(durationMinutes)).ContinueWith(_ => 
+                            {
+                                _temporaryAuthorizations.Remove(processKey);
+                                _logger?.LogEvent($"Temporary clipboard authorization expired for {e.SourceProcess} after {durationMinutes} minutes", "MainWindow");
+                            });
+                            break;
+                            
+                        case ClipboardAuthorizationResult.AllowOnce:
+                            // Add temporary authorization for a very short duration (just for this operation)
+                            _temporaryAuthorizations.Add(processKey);
+                            _logger?.LogEvent($"Process '{e.SourceProcess}' allowed one-time clipboard access", "MainWindow");
+                            
+                            // Start monitoring for paste operation (clipboard content change)
+                            Task.Run(() => MonitorClipboardForPasteOperation(processKey, e.SourceProcess));
+                            break;
+                            
+                        case ClipboardAuthorizationResult.Deny:
+                        default:
+                            _logger?.LogEvent($"Clipboard access denied for '{e.SourceProcess}' by user", "MainWindow");
+                            
+                            // Clear clipboard immediately to prevent pasting protected data
+                            ClearClipboard();
+                            _logger?.LogEvent($"Clipboard cleared - denied access to protected data from '{e.SourceProcess}'", "MainWindow");
+                            break;
+                    }
+                    
+                    // Update protection status
+                    UpdateProtectionStatusWithActivity(true, $"Clipboard: {System.IO.Path.GetFileNameWithoutExtension(e.SourceProcess)}");
+                });
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error handling clipboard violation: {ex.Message}", "MainWindow", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Handle file access violation events
+        /// Phase 2: Alert user about unauthorized file access attempts
+        /// Enhanced with new authorization dialog and temporary permissions
+        /// Issue #2 Enhancement: Delete pasted files when user denies or closes alert
+        /// </summary>
+        /// <param name="sender">FileAccessInterceptor that detected the violation</param>
+        /// <param name="e">Violation event details</param>
+        private void OnFileAccessViolation(object? sender, FileAccessViolationEventArgs e)
+        {
+            try
+            {
+                // Check if this process has temporary authorization
+                string processKey = $"{e.ProcessPath}_{e.ProcessId}";
+                if (_temporaryAuthorizations.Contains(processKey))
+                {
+                    _logger?.LogEvent($"File access allowed (temporary): {e.ProcessPath} (PID: {e.ProcessId})", "FileAccessInterceptor", LogLevel.Info);
+                    return; // Allow the operation silently
+                }
+                
+                // Check if process is permanently authorized
+                if (_settingsManager.IsProcessAuthorized(e.ProcessPath))
+                {
+                    _logger?.LogEvent($"File access allowed (authorized): {e.ProcessPath} (PID: {e.ProcessId})", "FileAccessInterceptor", LogLevel.Info);
+                    return; // Allow the operation silently
+                }
+                
+                // Update violation counter
+                _fileAccessViolationCount++;
+                
+                // Log the violation
+                _logger?.LogEvent($"File access violation: Process '{e.ProcessPath}' (PID: {e.ProcessId}) accessing {e.FilePath}", "FileAccessInterceptor", LogLevel.Warning);
+                
+                // Check if this is a file copy violation (copied file outside vault)
+                bool isFileCopyViolation = e.AccessType == FileAccessType.Copy && !IsFileInVault(e.FilePath);
+                
+                // Store file path for potential deletion if it's a copy violation
+                if (isFileCopyViolation)
+                {
+                    _pendingFileDeletions[e.FilePath] = $"Copy violation: {e.ProcessPath}";
+                    _logger?.LogEvent($"File copy violation detected - file marked for potential deletion: {e.FilePath}", "MainWindow", LogLevel.Warning);
+                }
+                
+                // Update UI on main thread
+                Dispatcher.Invoke(() =>
+                {
+                    // Show enhanced authorization dialog
+                    var result = AuthorizationDialog.ShowAuthorizationDialog(
+                        e.ProcessPath, 
+                        e.ProcessId, 
+                        isFileCopyViolation ? "filecopy" : "fileaccess",
+                        this);
+                    
+                    // Handle authorization result
+                    switch (result)
+                    {
+                        case AuthorizationResult.AlwaysAllow:
+                            // Already handled by the dialog (adds to settings)
+                            _fileAccessInterceptor?.AddAuthorizedProcess(e.ProcessPath);
+                            _logger?.LogEvent($"Process '{e.ProcessPath}' permanently authorized for file access", "MainWindow");
+                            
+                            // Remove from pending deletions since access was allowed
+                            if (isFileCopyViolation)
+                            {
+                                _pendingFileDeletions.Remove(e.FilePath);
+                            }
+                            break;
+                            
+                        case AuthorizationResult.AllowOnce:
+                            // Add temporary authorization
+                            _temporaryAuthorizations.Add(processKey);
+                            _logger?.LogEvent($"Process '{e.ProcessPath}' temporarily authorized for file access", "MainWindow");
+                            
+                            // Remove from pending deletions since access was allowed
+                            if (isFileCopyViolation)
+                            {
+                                _pendingFileDeletions.Remove(e.FilePath);
+                            }
+                            
+                            // Remove temporary authorization after 10 seconds
+                            Task.Delay(TimeSpan.FromSeconds(10)).ContinueWith(_ =>
+                            {
+                                _temporaryAuthorizations.Remove(processKey);
+                                _logger?.LogEvent($"Temporary file access authorization expired for {e.ProcessPath}", "MainWindow");
+                            });
+                            break;
+                            
+                        case AuthorizationResult.SaveAsAuthorized:
+                            // Already handled by the dialog (adds to settings and monitoring lists)
+                            // Also update file access interceptor's authorized processes
+                            _fileAccessInterceptor?.AddAuthorizedProcess(e.ProcessPath);
+                            _logger?.LogEvent($"Process '{e.ProcessPath}' saved as authorized for file operations", "MainWindow");
+                            
+                            // Remove from pending deletions since access was authorized
+                            if (isFileCopyViolation)
+                            {
+                                _pendingFileDeletions.Remove(e.FilePath);
+                            }
+                            break;
+                            
+                        case AuthorizationResult.Deny:
+                        default:
+                            _logger?.LogEvent($"File access denied for '{e.ProcessPath}' by user", "MainWindow");
+                            
+                            // Clear clipboard to prevent pasting protected data
+                            ClearClipboard();
+                            _logger?.LogEvent($"Clipboard cleared - denied file access to '{e.ProcessPath}'", "MainWindow");
+                            
+                            // Issue #2 Enhancement: Delete the copied file if user denied access
+                            if (isFileCopyViolation)
+                            {
+                                Task.Run(() => DeleteUnauthorizedFile(e.FilePath, e.ProcessPath));
+                            }
+                            break;
+                    }
+                    
+                    // Update status
+                    UpdateProtectionStatusWithActivity(true, $"File access: {System.IO.Path.GetFileNameWithoutExtension(e.ProcessPath)}");
+                });
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error handling file access violation: {ex.Message}", "MainWindow", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Handle authorized file access events (for logging purposes)
+        /// </summary>
+        /// <param name="sender">FileAccessInterceptor</param>
+        /// <param name="e">Access event details</param>
+        private void OnFileAccessAuthorized(object? sender, FileAccessEventArgs e)
+        {
+            try
+            {
+                // Just log authorized access (don't alert user)
+                _logger?.LogEvent($"Authorized file access: {e.ProcessPath} accessing {System.IO.Path.GetFileName(e.FilePath)}", "FileAccessInterceptor", LogLevel.Info);
+                
+                // Update status silently
+                Dispatcher.Invoke(() =>
+                {
+                    UpdateProtectionStatusWithActivity(true, $"Authorized access: {System.IO.Path.GetFileNameWithoutExtension(e.ProcessPath)}");
+                });
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error logging authorized file access: {ex.Message}", "MainWindow", LogLevel.Error);
+            }
+        }
+        
+        #endregion
+        
+        #region Settings Integration
+        
+        /// <summary>
+        /// Handles settings changes from the SettingsManager
+        /// This addresses Issue #6 by making the master switch actually functional
+        /// </summary>
+        /// <param name="sender">SettingsManager instance</param>
+        /// <param name="e">Settings change event arguments</param>
+        private void OnSettingsChanged(object? sender, SettingsChangedEventArgs e)
+        {
+            try
+            {
+                _logger?.LogEvent($"Settings changed: {e.SettingName} = {e.NewValue}", "MainWindow");
+                
+                // Handle different setting changes
+                switch (e.SettingName)
+                {
+                    case "MasterSwitchEnabled":
+                        HandleMasterSwitchChange((bool)e.NewValue);
+                        break;
+                        
+                    case "ProcessAuthorized":
+                        // Sync authorization with monitoring components
+                        var processPath = e.NewValue?.ToString();
+                        if (!string.IsNullOrEmpty(processPath))
+                        {
+                            _clipboardWatcher?.AddAuthorizedProcess(processPath);
+                            _fileAccessInterceptor?.AddAuthorizedProcess(processPath);
+                        }
+                        break;
+                        
+                    case "ProcessDeauthorized":
+                        // Remove authorization from monitoring components
+                        var removedProcessPath = e.OldValue?.ToString();
+                        if (!string.IsNullOrEmpty(removedProcessPath))
+                        {
+                            _clipboardWatcher?.RemoveAuthorizedProcess(removedProcessPath);
+                            _fileAccessInterceptor?.RemoveAuthorizedProcess(removedProcessPath);
+                        }
+                        break;
+                        
+                    case "BulkUpdate":
+                        // Handle bulk settings updates
+                        var newSettings = e.NewValue as TaktisSettings;
+                        if (newSettings != null)
+                        {
+                            HandleMasterSwitchChange(newSettings.MasterSwitchEnabled);
+                            SyncAuthorizedProcesses(newSettings.AuthorizedProcesses);
+                        }
+                        break;
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error handling settings change: {ex.Message}", "MainWindow", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Handles master switch state changes by starting/stopping monitoring
+        /// This is the core fix for Issue #6 - Master Switch Not Working
+        /// </summary>
+        /// <param name="enabled">Whether the master switch is enabled</param>
+        private void HandleMasterSwitchChange(bool enabled)
+        {
+            Dispatcher.Invoke(() =>
+            {
+                // Update internal toggle state to match settings
+                _masterToggleEnabled = enabled;
+                
+                // Update the toggle UI to reflect the new state
+                UpdateToggleUI(enabled);
+                
+                if (enabled)
+                {
+                    // Start monitoring if we have a selected vault
+                    if (!string.IsNullOrEmpty(_selectedVaultPath))
+                    {
+                        _logger?.LogEvent("Master switch enabled - starting monitoring", "MainWindow");
+                        
+                        StartVaultWatcher(_selectedVaultPath);
+                        StartPhase2Monitoring(_selectedVaultPath);
+                        
+                        UpdateProtectionStatus(true);
+                    }
+                    else
+                    {
+                        // Master switch is enabled but no vault selected
+                        UpdateProtectionStatus(false);
+                        
+                        MessageBox.Show(
+                            "Protection enabled but no vault selected.\n\n" +
+                            "Please select a vault folder to activate monitoring.",
+                            "No Vault Selected",
+                            MessageBoxButton.OK,
+                            MessageBoxImage.Information);
+                    }
+                }
+                else
+                {
+                    // Stop all monitoring
+                    _logger?.LogEvent("Master switch disabled - stopping all monitoring", "MainWindow");
+                    
+                    StopVaultWatcher();
+                    StopPhase2Monitoring();
+                    
+                    UpdateProtectionStatus(false);
+                    
+                    // Clear temporary authorizations when disabled
+                    _temporaryAuthorizations.Clear();
+                }
+            });
+        }
+        
+        /// <summary>
+        /// Synchronizes authorized processes with monitoring components
+        /// </summary>
+        /// <param name="authorizedProcesses">List of authorized process paths</param>
+        private void SyncAuthorizedProcesses(List<string> authorizedProcesses)
+        {
+            try
+            {
+                // Clear existing authorizations in monitoring components
+                // Note: This is a simple sync - in production you might want more sophisticated logic
+                
+                foreach (var processPath in authorizedProcesses)
+                {
+                    _clipboardWatcher?.AddAuthorizedProcess(processPath);
+                    _fileAccessInterceptor?.AddAuthorizedProcess(processPath);
+                }
+                
+                _logger?.LogEvent($"Synchronized {authorizedProcesses.Count} authorized processes with monitoring components", "MainWindow");
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error synchronizing authorized processes: {ex.Message}", "MainWindow", LogLevel.Error);
+            }
+        }
+        
+        #endregion
+        
+        #region Helper Methods - File Management
+        
+        /// <summary>
+        /// Checks if a file path is within the vault directory
+        /// </summary>
+        /// <param name="filePath">File path to check</param>
+        /// <returns>True if the file is in the vault</returns>
+        private bool IsFileInVault(string filePath)
+        {
+            if (string.IsNullOrEmpty(filePath) || string.IsNullOrEmpty(_selectedVaultPath))
+                return false;
+
+            try
+            {
+                string fullPath = System.IO.Path.GetFullPath(filePath);
+                string fullVaultPath = System.IO.Path.GetFullPath(_selectedVaultPath);
+                
+                return fullPath.StartsWith(fullVaultPath, StringComparison.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+        
+        /// <summary>
+        /// Deletes an unauthorized file that was copied from the vault
+        /// Issue #2 Enhancement: Delete pasted files when user denies access
+        /// </summary>
+        /// <param name="filePath">Path of the file to delete</param>
+        /// <param name="sourceProcess">Process that created the unauthorized copy</param>
+        private void DeleteUnauthorizedFile(string filePath, string sourceProcess)
+        {
+            try
+            {
+                // Verify the file exists and is not in the vault (safety check)
+                if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath))
+                {
+                    _logger?.LogEvent($"File deletion skipped - file does not exist: {filePath}", "MainWindow", LogLevel.Warning);
+                    return;
+                }
+                
+                // Double-check that the file is not within the vault (prevent accidental vault file deletion)
+                if (IsFileInVault(filePath))
+                {
+                    _logger?.LogEvent($"File deletion BLOCKED - attempted to delete vault file: {filePath}", "MainWindow", LogLevel.Error);
+                    return;
+                }
+                
+                // Get file info for logging
+                var fileInfo = new FileInfo(filePath);
+                string fileName = System.IO.Path.GetFileName(filePath);
+                long fileSize = fileInfo.Length;
+                
+                // Attempt to delete the unauthorized copy
+                File.Delete(filePath);
+                
+                // Remove from pending deletions
+                _pendingFileDeletions.Remove(filePath);
+                
+                // Log successful deletion
+                _logger?.LogEvent($"UNAUTHORIZED FILE DELETED: '{fileName}' ({fileSize} bytes) copied by {sourceProcess} - Access denied by user", "MainWindow", LogLevel.Warning);
+                
+                // Update UI on main thread
+                Dispatcher.Invoke(() =>
+                {
+                    // Optional: Show notification that file was deleted
+                    // For now, just log it - you could add a toast notification here
+                    _logger?.LogEvent($"Vault protection active: Deleted unauthorized copy of '{fileName}'", "MainWindow");
+                });
+            }
+            catch (UnauthorizedAccessException)
+            {
+                _logger?.LogEvent($"File deletion failed - access denied: {filePath} (file may be in use or protected)", "MainWindow", LogLevel.Warning);
+            }
+            catch (IOException ex)
+            {
+                _logger?.LogEvent($"File deletion failed - I/O error: {filePath} - {ex.Message}", "MainWindow", LogLevel.Warning);
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"File deletion failed - unexpected error: {filePath} - {ex.Message}", "MainWindow", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Clears the clipboard to prevent pasting protected data
+        /// Used when user denies clipboard access to vault content
+        /// </summary>
+        private void ClearClipboard()
+        {
+            try
+            {
+                // Clear the clipboard on the UI thread
+                Dispatcher.Invoke(() =>
+                {
+                    try
+                    {
+                        Clipboard.Clear();
+                        _logger?.LogEvent("Clipboard successfully cleared", "MainWindow");
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger?.LogEvent($"Failed to clear clipboard: {ex.Message}", "MainWindow", LogLevel.Warning);
+                        
+                        // Try alternative method: set clipboard to empty text
+                        try
+                        {
+                            Clipboard.SetText(string.Empty);
+                            _logger?.LogEvent("Clipboard cleared using alternative method (empty text)", "MainWindow");
+                        }
+                        catch (Exception altEx)
+                        {
+                            _logger?.LogEvent($"Alternative clipboard clear also failed: {altEx.Message}", "MainWindow", LogLevel.Error);
+                        }
+                    }
+                });
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error in ClearClipboard method: {ex.Message}", "MainWindow", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Monitors clipboard for paste operation and clears it after first use
+        /// This implements proper "Allow Once" behavior for clipboard operations
+        /// </summary>
+        /// <param name="processKey">Process key for temporary authorization</param>
+        /// <param name="processName">Process name for logging</param>
+        private async void MonitorClipboardForPasteOperation(string processKey, string processName)
+        {
+            try
+            {
+                string currentClipboardContent = null;
+                
+                // Get the current clipboard content to monitor for changes
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    try
+                    {
+                        if (Clipboard.ContainsText())
+                        {
+                            currentClipboardContent = Clipboard.GetText();
+                        }
+                    }
+                    catch
+                    {
+                        // Ignore clipboard access errors
+                    }
+                });
+                
+                _logger?.LogEvent($"Started monitoring clipboard for paste operation (Allow Once) for {processName}", "MainWindow");
+                
+                // Monitor for a reasonable time period (10 seconds)
+                var timeout = DateTime.Now.AddSeconds(10);
+                var checkInterval = TimeSpan.FromSeconds(1);
+                
+                while (DateTime.Now < timeout && _temporaryAuthorizations.Contains(processKey))
+                {
+                    await Task.Delay(checkInterval);
+                    
+                    // Check if clipboard content has changed (indicating a paste operation occurred)
+                    bool clipboardChanged = false;
+                    await Dispatcher.InvokeAsync(() =>
+                    {
+                        try
+                        {
+                            string newContent = null;
+                            if (Clipboard.ContainsText())
+                            {
+                                newContent = Clipboard.GetText();
+                            }
+                            
+                            // If clipboard content changed or is now empty, assume paste occurred
+                            clipboardChanged = (currentClipboardContent != newContent) ||
+                                             (!Clipboard.ContainsData(System.Windows.DataFormats.Text) && !string.IsNullOrEmpty(currentClipboardContent));
+                        }
+                        catch
+                        {
+                            // Treat clipboard access errors as potential paste operation
+                            clipboardChanged = true;
+                        }
+                    });
+                    
+                    if (clipboardChanged)
+                    {
+                        // Clipboard changed - paste operation detected
+                        _logger?.LogEvent($"Paste operation detected for {processName} - clearing authorization and clipboard", "MainWindow");
+                        
+                        // Remove temporary authorization
+                        _temporaryAuthorizations.Remove(processKey);
+                        
+                        // Clear clipboard to prevent further pasting
+                        ClearClipboard();
+                        
+                        _logger?.LogEvent($"Allow Once completed for {processName} - clipboard cleared after paste operation", "MainWindow");
+                        return;
+                    }
+                }
+                
+                // If we reach here, either timeout occurred or authorization was removed elsewhere
+                if (_temporaryAuthorizations.Contains(processKey))
+                {
+                    _temporaryAuthorizations.Remove(processKey);
+                    _logger?.LogEvent($"Allow Once timeout reached for {processName} - removing authorization", "MainWindow");
+                    
+                    // Clear clipboard as a safety measure
+                    ClearClipboard();
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error monitoring clipboard for paste operation: {ex.Message}", "MainWindow", LogLevel.Error);
+                
+                // Clean up on error
+                _temporaryAuthorizations.Remove(processKey);
+                ClearClipboard();
+            }
+        }
+        
+        #endregion
+        
         /// <summary>
         /// Window closing event handler
         /// Performs cleanup before the window closes following safety guidelines
@@ -348,10 +1267,32 @@ namespace TaktisLiteDLP
         {
             try
             {
+                // Check if password verification is required for closing the application
+                if (_settingsManager.IsPasswordSet())
+                {
+                    string operationDescription = "Close Taktis Lite DLP application";
+                    if (!PasswordPromptDialog.PromptForPassword(operationDescription, "System", _settingsManager, this))
+                    {
+                        // Password verification failed - cancel the close operation
+                        e.Cancel = true;
+                        _logger?.LogEvent("Application close cancelled - password verification failed", "MainWindow");
+                        return;
+                    }
+                }
+                
                 _logger?.LogEvent("Application shutting down", "MainWindow");
+                
+                // Unsubscribe from settings events
+                _settingsManager.SettingsChanged -= OnSettingsChanged;
                 
                 // Phase 1 cleanup: Stop vault monitoring
                 StopVaultWatcher();
+                
+                // Phase 2 cleanup: Stop clipboard and file access monitoring
+                StopPhase2Monitoring();
+                
+                // Clear temporary authorizations
+                _temporaryAuthorizations.Clear();
                 
                 // Dispose logger last
                 _logger?.Dispose();
