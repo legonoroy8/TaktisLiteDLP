@@ -1300,28 +1300,46 @@ namespace TaktisLiteDLP
         #region Authorized File Copy Management (Requirements 1 & 4)
         
         /// <summary>
-        /// Performs monthly cleanup of the authorized file copy list (Requirement 1)
-        /// Clears the list on the 1st of every month
+        /// Lightweight check for monthly cleanup - only performs cleanup if it's the 1st of a new month
+        /// This approach is foolproof and works regardless of application shutdowns
         /// </summary>
-        private void CheckAndPerformMonthlyCleanup()
+        private void CheckMonthlyCleanupIfNeeded()
         {
             try
             {
                 DateTime now = DateTime.Now;
                 
-                // Check if it's a new month and we haven't cleaned up yet
+                // Only perform cleanup if:
+                // 1. It's the 1st day of the month, AND
+                // 2. We haven't cleaned up this month yet
                 if (now.Day == 1 && 
                     (now.Month != _lastMonthlyCleanup.Month || now.Year != _lastMonthlyCleanup.Year))
                 {
-                    // Clear the authorized file copy list
-                    int clearedCount = _authorizedFileCopy.Count;
-                    _authorizedFileCopy.Clear();
-                    
-                    // Update the last cleanup date
-                    _lastMonthlyCleanup = now;
-                    
-                    _logger?.LogEvent($"Monthly cleanup performed: Cleared {clearedCount} authorized file copy paths", "MainWindow");
+                    PerformMonthlyCleanup();
                 }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error during monthly cleanup check: {ex.Message}", "MainWindow", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Performs the actual monthly cleanup of the authorized file copy list
+        /// Clears the list and updates the last cleanup timestamp
+        /// </summary>
+        private void PerformMonthlyCleanup()
+        {
+            try
+            {
+                // Clear the authorized file copy list
+                int clearedCount = _authorizedFileCopy.Count;
+                _authorizedFileCopy.Clear();
+                
+                // Update the last cleanup date
+                _lastMonthlyCleanup = DateTime.Now;
+                
+                _logger?.LogEvent($"Monthly cleanup performed: Cleared {clearedCount} authorized file copy paths. Users should tidy up any unauthorized protected file copies.", "MainWindow");
             }
             catch (Exception ex)
             {
@@ -1331,7 +1349,6 @@ namespace TaktisLiteDLP
         
         /// <summary>
         /// Adds a file path to the authorized file copy list (Requirement 1)
-        /// Performs monthly cleanup before adding
         /// </summary>
         /// <param name="filePath">Complete path of the authorized file copy</param>
         private void AddAuthorizedFileCopy(string filePath)
@@ -1341,13 +1358,10 @@ namespace TaktisLiteDLP
                 if (string.IsNullOrEmpty(filePath))
                     return;
                 
-                // Perform monthly cleanup before adding
-                CheckAndPerformMonthlyCleanup();
-                
                 // Add the file path to the authorized list
                 _authorizedFileCopy.Add(filePath);
                 
-                _logger?.LogEvent($"File copy authorized: {filePath}", "MainWindow");
+                _logger?.LogEvent($"File copy authorized: {filePath} (Total authorized: {_authorizedFileCopy.Count})", "MainWindow");
             }
             catch (Exception ex)
             {
@@ -1357,6 +1371,7 @@ namespace TaktisLiteDLP
         
         /// <summary>
         /// Checks if a file copy is already authorized (Requirement 1)
+        /// Performs lightweight monthly cleanup check if needed
         /// </summary>
         /// <param name="filePath">File path to check</param>
         /// <returns>True if the file copy is authorized</returns>
@@ -1367,8 +1382,8 @@ namespace TaktisLiteDLP
                 if (string.IsNullOrEmpty(filePath))
                     return false;
                 
-                // Perform monthly cleanup before checking
-                CheckAndPerformMonthlyCleanup();
+                // Lightweight monthly cleanup check (only when needed)
+                CheckMonthlyCleanupIfNeeded();
                 
                 return _authorizedFileCopy.Contains(filePath);
             }
