@@ -56,6 +56,13 @@ namespace TaktisLiteDLP
         // Authorization result tracking for different types (Issues #3-5)
         private Dictionary<string, AuthorizationResult> _processAuthorizations = new Dictionary<string, AuthorizationResult>();
         private Dictionary<string, DateTime> _allowOnceTimestamps = new Dictionary<string, DateTime>();
+        
+        // Requirement 1: List of authorized file copy paths (cleared monthly on 1st date)
+        private readonly HashSet<string> _authorizedFileCopy = new HashSet<string>();
+        private DateTime _lastMonthlyCleanup = DateTime.Now;
+        
+        // Requirement 4: List of pending unauthorized file copies awaiting user decision
+        private readonly HashSet<string> _pendingAuthorizedFileCopy = new HashSet<string>();
 
         /// <summary>
         /// Constructor - initializes the main window
@@ -345,6 +352,35 @@ namespace TaktisLiteDLP
         {
             return _selectedVaultPath;
         }
+        
+        /// <summary>
+        /// Public method for FileAccessInterceptor to check if a file copy is authorized (Requirements 1 & 4)
+        /// </summary>
+        /// <param name="filePath">File path to check</param>
+        /// <returns>True if the file copy is authorized</returns>
+        public bool IsFileCopyAuthorizedPublic(string filePath)
+        {
+            return IsFileCopyAuthorized(filePath);
+        }
+        
+        /// <summary>
+        /// Public method for FileAccessInterceptor to check if a file is pending authorization (Requirement 4)
+        /// </summary>
+        /// <param name="filePath">File path to check</param>
+        /// <returns>True if the file is already pending authorization</returns>
+        public bool IsFilePendingAuthorizationPublic(string filePath)
+        {
+            return IsFilePendingAuthorization(filePath);
+        }
+        
+        /// <summary>
+        /// Public method for FileAccessInterceptor to add a file to the pending list (Requirement 4)
+        /// </summary>
+        /// <param name="filePath">Complete path of the file awaiting user decision</param>
+        public void AddPendingFileCopyPublic(string filePath)
+        {
+            AddPendingFileCopy(filePath);
+        }
 
         #region Phase 1: VaultWatcher Integration
         
@@ -553,6 +589,9 @@ namespace TaktisLiteDLP
                 _fileAccessInterceptor.FileAccessViolationDetected += OnFileAccessViolation;
                 _fileAccessInterceptor.VaultFileAccessed += OnFileAccessAuthorized;
                 
+                // Requirement 3: Subscribe to unauthorized file copy detection event
+                _fileAccessInterceptor.UnauthorizedFileCopyDetected += OnUnauthorizedFileCopyDetected;
+                
                 // Start monitoring with optimized interval to prevent performance issues - using async
                 Task.Run(async () =>
                 {
@@ -635,6 +674,7 @@ namespace TaktisLiteDLP
                     // Unsubscribe from events
                     _fileAccessInterceptor.FileAccessViolationDetected -= OnFileAccessViolation;
                     _fileAccessInterceptor.VaultFileAccessed -= OnFileAccessAuthorized;
+                    _fileAccessInterceptor.UnauthorizedFileCopyDetected -= OnUnauthorizedFileCopyDetected;
                     
                     // Dispose safely
                     _fileAccessInterceptor.Dispose();
@@ -1252,6 +1292,221 @@ namespace TaktisLiteDLP
                 // Clean up on error
                 _temporaryAuthorizations.Remove(processKey);
                 ClearClipboard();
+            }
+        }
+        
+        #endregion
+        
+        #region Authorized File Copy Management (Requirements 1 & 4)
+        
+        /// <summary>
+        /// Performs monthly cleanup of the authorized file copy list (Requirement 1)
+        /// Clears the list on the 1st of every month
+        /// </summary>
+        private void CheckAndPerformMonthlyCleanup()
+        {
+            try
+            {
+                DateTime now = DateTime.Now;
+                
+                // Check if it's a new month and we haven't cleaned up yet
+                if (now.Day == 1 && 
+                    (now.Month != _lastMonthlyCleanup.Month || now.Year != _lastMonthlyCleanup.Year))
+                {
+                    // Clear the authorized file copy list
+                    int clearedCount = _authorizedFileCopy.Count;
+                    _authorizedFileCopy.Clear();
+                    
+                    // Update the last cleanup date
+                    _lastMonthlyCleanup = now;
+                    
+                    _logger?.LogEvent($"Monthly cleanup performed: Cleared {clearedCount} authorized file copy paths", "MainWindow");
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error during monthly cleanup: {ex.Message}", "MainWindow", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Adds a file path to the authorized file copy list (Requirement 1)
+        /// Performs monthly cleanup before adding
+        /// </summary>
+        /// <param name="filePath">Complete path of the authorized file copy</param>
+        private void AddAuthorizedFileCopy(string filePath)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(filePath))
+                    return;
+                
+                // Perform monthly cleanup before adding
+                CheckAndPerformMonthlyCleanup();
+                
+                // Add the file path to the authorized list
+                _authorizedFileCopy.Add(filePath);
+                
+                _logger?.LogEvent($"File copy authorized: {filePath}", "MainWindow");
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error adding authorized file copy: {ex.Message}", "MainWindow", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Checks if a file copy is already authorized (Requirement 1)
+        /// </summary>
+        /// <param name="filePath">File path to check</param>
+        /// <returns>True if the file copy is authorized</returns>
+        private bool IsFileCopyAuthorized(string filePath)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(filePath))
+                    return false;
+                
+                // Perform monthly cleanup before checking
+                CheckAndPerformMonthlyCleanup();
+                
+                return _authorizedFileCopy.Contains(filePath);
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error checking authorized file copy: {ex.Message}", "MainWindow", LogLevel.Error);
+                return false;
+            }
+        }
+        
+        /// <summary>
+        /// Checks if a file is already pending authorization (Requirement 4)
+        /// </summary>
+        /// <param name="filePath">File path to check</param>
+        /// <returns>True if the file is already pending authorization</returns>
+        private bool IsFilePendingAuthorization(string filePath)
+        {
+            return !string.IsNullOrEmpty(filePath) && _pendingAuthorizedFileCopy.Contains(filePath);
+        }
+        
+        /// <summary>
+        /// Adds a file path to the pending authorized file copy list (Requirement 4)
+        /// </summary>
+        /// <param name="filePath">Complete path of the file awaiting user decision</param>
+        private void AddPendingFileCopy(string filePath)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(filePath))
+                    return;
+                
+                _pendingAuthorizedFileCopy.Add(filePath);
+                
+                _logger?.LogEvent($"File copy pending authorization: {filePath}", "MainWindow");
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error adding pending file copy: {ex.Message}", "MainWindow", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Removes a file path from the pending authorized file copy list (Requirement 4)
+        /// Called when user makes a decision (delete or ignore)
+        /// </summary>
+        /// <param name="filePath">Complete path of the file to remove from pending</param>
+        private void RemovePendingFileCopy(string filePath)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(filePath))
+                    return;
+                
+                _pendingAuthorizedFileCopy.Remove(filePath);
+                
+                _logger?.LogEvent($"File copy removed from pending: {filePath}", "MainWindow");
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error removing pending file copy: {ex.Message}", "MainWindow", LogLevel.Error);
+            }
+        }
+        
+        
+        /// <summary>
+        /// Handle unauthorized file copy detection events (Requirements 2 & 3)
+        /// Shows the new UnauthorizedProtectedFileCopyDialog and handles user decision
+        /// </summary>
+        /// <param name="sender">FileAccessInterceptor that detected the copy</param>
+        /// <param name="e">Unauthorized file copy event details</param>
+        private void OnUnauthorizedFileCopyDetected(object? sender, UnauthorizedFileCopyEventArgs e)
+        {
+            try
+            {
+                // Update UI on main thread
+                Dispatcher.Invoke(() =>
+                {
+                    try
+                    {
+                        // Log the unauthorized file copy detection
+                        _logger?.LogEvent($"Unauthorized protected file copy detected: {e.FilePath} (Size: {e.FileSize} bytes, Modified: {e.LastModified})", "MainWindow", LogLevel.Warning);
+                        
+                        // Show the new unauthorized file copy dialog (Requirement 2)
+                        var result = UnauthorizedProtectedFileCopyDialog.ShowDialog(
+                            e.FilePath,
+                            this);
+                        
+                        // Handle user decision (Requirement 2)
+                        switch (result)
+                        {
+                            case UnauthorizedFileCopyResult.Delete:
+                                // User chose to delete the file
+                                Task.Run(() => DeleteUnauthorizedFile(e.FilePath, "Unauthorized copy"));
+                                _logger?.LogEvent($"User chose to DELETE unauthorized file copy: {e.FilePath}", "MainWindow");
+                                break;
+                                
+                            case UnauthorizedFileCopyResult.Ignore:
+                                // User chose to authorize the file copy (Requirement 1)
+                                AddAuthorizedFileCopy(e.FilePath);
+                                _logger?.LogEvent($"User chose to AUTHORIZE file copy: {e.FilePath}", "MainWindow");
+                                break;
+                                
+                            default:
+                                // Should not reach here, but handle as delete for security
+                                Task.Run(() => DeleteUnauthorizedFile(e.FilePath, "Unauthorized copy - default action"));
+                                _logger?.LogEvent($"Unknown dialog result - DELETING unauthorized file copy for security: {e.FilePath}", "MainWindow", LogLevel.Warning);
+                                break;
+                        }
+                        
+                        // Remove from pending list since user has made a decision (Requirement 4)
+                        RemovePendingFileCopy(e.FilePath);
+                        
+                        // Update activity status
+                        UpdateProtectionStatusWithActivity(true, $"File copy: {System.IO.Path.GetFileName(e.FilePath)}");
+                    }
+                    catch (Exception dialogEx)
+                    {
+                        _logger?.LogEvent($"Error showing unauthorized file copy dialog: {dialogEx.Message}", "MainWindow", LogLevel.Error);
+                        
+                        // Fallback: Delete the file for security if dialog fails
+                        Task.Run(() => DeleteUnauthorizedFile(e.FilePath, "Dialog error fallback"));
+                        RemovePendingFileCopy(e.FilePath);
+                    }
+                });
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error handling unauthorized file copy detection: {ex.Message}", "MainWindow", LogLevel.Error);
+                
+                // Safety fallback: Remove from pending list
+                try
+                {
+                    RemovePendingFileCopy(e.FilePath);
+                }
+                catch
+                {
+                    // Ignore cleanup errors
+                }
             }
         }
         

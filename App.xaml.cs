@@ -2,6 +2,8 @@ using System.Configuration;
 using System.Data;
 using System.Threading;
 using System.Windows;
+using System.IO;
+using System;
 
 namespace TaktisLiteDLP
 {
@@ -9,6 +11,7 @@ namespace TaktisLiteDLP
     /// Interaction logic for App.xaml
     /// This class handles application-level events and configuration
     /// Issue #3: Prevents multiple instances of TaktisLiteDLP from running
+    /// Handles initial setup UI flow to ensure proper authorization
     /// </summary>
     public partial class App : Application
     {
@@ -19,6 +22,17 @@ namespace TaktisLiteDLP
         /// </summary>
         private static Mutex? _singleInstanceMutex;
         private const string MUTEX_NAME = "TaktisLiteDLP_SingleInstance_Mutex";
+        
+        #endregion
+        
+        #region Setup Tracking
+        
+        /// <summary>
+        /// Flag file to track if initial setup has been completed
+        /// </summary>
+        private static readonly string SetupCompletedFlagFile = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            "TaktisLiteDLP", "setup_completed.flag");
         
         #endregion
         /// <summary>
@@ -50,6 +64,18 @@ namespace TaktisLiteDLP
             
             // Initialize any application-wide resources or settings here
             // For example: logging, configuration loading, etc.
+            
+            // Check if initial setup has been completed
+            if (!IsSetupCompleted())
+            {
+                // Show setup UI instead of main window
+                ShowSetupUI();
+            }
+            else
+            {
+                // Normal startup - show main window
+                StartupUri = new Uri("MainWindow.xaml", UriKind.Relative);
+            }
         }
 
         /// <summary>
@@ -83,6 +109,83 @@ namespace TaktisLiteDLP
                 // If there's an error creating the mutex, allow the application to run
                 // This ensures the application doesn't fail to start due to mutex issues
                 return true;
+            }
+        }
+        
+        /// <summary>
+        /// Checks if the initial setup has been completed
+        /// </summary>
+        /// <returns>True if setup is completed, false otherwise</returns>
+        private static bool IsSetupCompleted()
+        {
+            return File.Exists(SetupCompletedFlagFile);
+        }
+        
+        /// <summary>
+        /// Marks the initial setup as completed
+        /// </summary>
+        private static void MarkSetupCompleted()
+        {
+            try
+            {
+                // Ensure directory exists
+                var directory = Path.GetDirectoryName(SetupCompletedFlagFile);
+                if (!Directory.Exists(directory))
+                {
+                    Directory.CreateDirectory(directory!);
+                }
+                
+                // Create setup completion flag file
+                File.WriteAllText(SetupCompletedFlagFile, DateTime.Now.ToString());
+            }
+            catch
+            {
+                // Ignore errors in flag file creation
+            }
+        }
+        
+        /// <summary>
+        /// Shows the setup UI and handles the setup flow
+        /// </summary>
+        private void ShowSetupUI()
+        {
+            try
+            {
+                var setupWindow = new SetupWindow();
+                var result = setupWindow.ShowDialog();
+                
+                if (result == true)
+                {
+                    // Setup completed successfully
+                    MarkSetupCompleted();
+                    
+                    // Show main window
+                    var mainWindow = new MainWindow();
+                    mainWindow.Show();
+                }
+                else
+                {
+                    // Setup was cancelled or failed
+                    MessageBox.Show(
+                        "Initial setup is required to use TaktisLite DLP.\n\n" +
+                        "The application will now close.",
+                        "Setup Required",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Information);
+                    
+                    Shutdown(0);
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    $"An error occurred during setup: {ex.Message}\n\n" +
+                    "Please contact support for assistance.",
+                    "Setup Error",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error);
+                    
+                Shutdown(1);
             }
         }
         

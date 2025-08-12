@@ -83,6 +83,9 @@ namespace Taktis_Lite_DLP
         // Events for file access violations
         public event EventHandler<FileAccessViolationEventArgs>? FileAccessViolationDetected;
         public event EventHandler<FileAccessEventArgs>? VaultFileAccessed;
+        
+        // Requirement 3: New event for unauthorized protected file copy detection
+        public event EventHandler<UnauthorizedFileCopyEventArgs>? UnauthorizedFileCopyDetected;
         #endregion
 
         #region Constructor and Initialization
@@ -277,9 +280,11 @@ namespace Taktis_Lite_DLP
         /// <summary>
         /// Monitors for file copy operations from vault to external locations.
         /// This method should be called periodically to detect copy attempts.
-        /// Addresses TASK 3.3 - Prevent copying vault files to outside locations.
+        /// Requirements 3 & 4: Uses authorized and pending file copy lists to manage violations.
         /// </summary>
-        public async Task<bool> CheckForFileCopyViolationsAsync()
+        /// <param name="authorizedFileCopy">Set of authorized file copy paths</param>
+        /// <param name="pendingAuthorizedFileCopy">Set of pending file copy paths</param>
+        public async Task<bool> CheckForFileCopyViolationsAsync(HashSet<string>? authorizedFileCopy = null, HashSet<string>? pendingAuthorizedFileCopy = null)
         {
             try
             {
@@ -372,15 +377,46 @@ namespace Taktis_Lite_DLP
                             if (potentialCopy != null)
                             {
                                 // Found a potential unauthorized copy
-                                _logger?.LogEvent($"COPY VIOLATION DETECTED: {vaultFile.Name} found at {potentialCopy.Path}", "FileAccessInterceptor", LogLevel.Warning);
-
-                                // Fire violation event
-                                FileAccessViolationDetected?.Invoke(this, new FileAccessViolationEventArgs
+                                // Requirement 4: Implement authorization check logic
+                                
+                                string filePath = potentialCopy.Path;
+                                
+                                // Step 1: Check if file is already in authorizedFileCopy list
+                                if (authorizedFileCopy?.Contains(filePath) == true)
                                 {
-                                    FilePath = potentialCopy.Path,
-                                    ProcessPath = "File Copy Operation",
-                                    ProcessId = 0,
-                                    AccessType = FileAccessType.Copy,
+                                    // File is authorized, skip silently
+                                    continue;
+                                }
+                                
+                                // Step 2: Check if file is already in pendingAuthorizedFileCopy list
+                                if (pendingAuthorizedFileCopy?.Contains(filePath) == true)
+                                {
+                                    // File is already pending user decision, skip (no logging, no alert)
+                                    continue;
+                                }
+                                
+                                // Step 3: Add file to pending list and call dialog
+                                // This will be handled by the MainWindow event handler
+                                _logger?.LogEvent($"UNAUTHORIZED PROTECTED FILE COPY DETECTED: {vaultFile.Name} found at {filePath}", "FileAccessInterceptor", LogLevel.Warning);
+
+                                // Get the file's last modified time for more complete information
+                                DateTime lastModified = DateTime.MinValue;
+                                try
+                                {
+                                    lastModified = File.GetLastWriteTime(filePath);
+                                }
+                                catch
+                                {
+                                    lastModified = DateTime.Now; // Fallback if unable to get modification time
+                                }
+
+                                // Requirement 3: Fire new event for UnauthorizedProtectedFileCopyDialog
+                                UnauthorizedFileCopyDetected?.Invoke(this, new UnauthorizedFileCopyEventArgs
+                                {
+                                    FilePath = filePath,
+                                    FileName = vaultFile.Name,
+                                    FileSize = vaultFile.Size,
+                                    LastModified = lastModified,
                                     Timestamp = DateTime.Now
                                 });
 
@@ -403,6 +439,180 @@ namespace Taktis_Lite_DLP
                 return false;
             }
         }
+        
+        /// <summary>
+        /// Integrated file copy violation detection with MainWindow authorization lists (Requirements 1, 3 & 4)
+        /// This method connects with MainWindow's authorization management for complete integration
+        /// </summary>
+        /// <param name="mainWindow">Reference to MainWindow for authorization list access</param>
+        private async Task CheckForFileCopyViolationsIntegratedAsync(MainWindow? mainWindow)
+        {
+            try
+            {
+                if (!Directory.Exists(_vaultPath))
+                    return;
+
+                // Get all files currently in the vault
+                var vaultFiles = Directory.GetFiles(_vaultPath, "*", SearchOption.AllDirectories)
+                    .Select(f => new { Path = f, Name = Path.GetFileName(f), Size = new FileInfo(f).Length })
+                    .ToList();
+
+                if (vaultFiles.Count == 0)
+                    return; // No vault files to check
+
+                // Get monitored locations (same as original method)
+                var monitoredLocations = new List<string>();
+                var commonDestinations = new[]
+                {
+                    Environment.GetFolderPath(Environment.SpecialFolder.Desktop),
+                    Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+                    Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
+                    Environment.GetFolderPath(Environment.SpecialFolder.MyVideos),
+                    Environment.GetFolderPath(Environment.SpecialFolder.MyMusic),
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads"),
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "OneDrive"),
+                    Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
+                };
+                
+                monitoredLocations.AddRange(commonDestinations.Where(d => !string.IsNullOrEmpty(d) && Directory.Exists(d)));
+                
+                // Add drive monitoring
+                try
+                {
+                    var drives = DriveInfo.GetDrives()
+                        .Where(d => d.IsReady && (d.DriveType == DriveType.Fixed || d.DriveType == DriveType.Removable))
+                        .ToList();
+                    
+                    foreach (var drive in drives)
+                    {
+                        try
+                        {
+                            var driveRoot = drive.RootDirectory.FullName;
+                            if (!monitoredLocations.Contains(driveRoot))
+                                monitoredLocations.Add(driveRoot);
+                            
+                            var accessibleDirectories = GetAccessibleDirectories(driveRoot, maxDepth: 3);
+                            foreach (var dir in accessibleDirectories)
+                            {
+                                if (!monitoredLocations.Contains(dir) && 
+                                    !dir.StartsWith(_vaultPath, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    monitoredLocations.Add(dir);
+                                }
+                            }
+                        }
+                        catch (Exception driveEx)
+                        {
+                            _logger?.LogEvent($"Error scanning drive {drive.Name}: {driveEx.Message}", "FileAccessInterceptor", LogLevel.Warning);
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger?.LogEvent($"Error in integrated drive enumeration: {ex.Message}", "FileAccessInterceptor", LogLevel.Warning);
+                }
+
+                // Check monitored locations for unauthorized copies
+                foreach (var location in monitoredLocations.Where(Directory.Exists).Take(50))
+                {
+                    try
+                    {
+                        var destinationFiles = Directory.GetFiles(location, "*", SearchOption.TopDirectoryOnly)
+                            .Select(f => new { Path = f, Name = Path.GetFileName(f), Size = new FileInfo(f).Length })
+                            .ToList();
+
+                        foreach (var vaultFile in vaultFiles)
+                        {
+                            var potentialCopy = destinationFiles.FirstOrDefault(d => 
+                                d.Name.Equals(vaultFile.Name, StringComparison.OrdinalIgnoreCase) && 
+                                d.Size == vaultFile.Size);
+
+                            if (potentialCopy != null)
+                            {
+                                string filePath = potentialCopy.Path;
+                                
+                                // Requirements 1 & 4: Use MainWindow's authorization management
+                                bool isAuthorized = false;
+                                bool isPending = false;
+                                
+                                if (mainWindow != null)
+                                {
+                                    try
+                                    {
+                                        // Check authorization using MainWindow's methods
+                                        isAuthorized = mainWindow.IsFileCopyAuthorizedPublic(filePath);
+                                        isPending = mainWindow.IsFilePendingAuthorizationPublic(filePath);
+                                    }
+                                    catch (Exception authEx)
+                                    {
+                                        _logger?.LogEvent($"Error checking authorization for {filePath}: {authEx.Message}", "FileAccessInterceptor", LogLevel.Warning);
+                                    }
+                                }
+                                
+                                // Skip if already authorized or pending
+                                if (isAuthorized)
+                                {
+                                    continue; // Silently allow authorized copies
+                                }
+                                
+                                if (isPending)
+                                {
+                                    continue; // Skip files already pending user decision
+                                }
+                                
+                                // New unauthorized copy detected - add to pending and fire event
+                                if (mainWindow != null)
+                                {
+                                    try
+                                    {
+                                        mainWindow.AddPendingFileCopyPublic(filePath);
+                                    }
+                                    catch (Exception pendingEx)
+                                    {
+                                        _logger?.LogEvent($"Error adding to pending list {filePath}: {pendingEx.Message}", "FileAccessInterceptor", LogLevel.Warning);
+                                    }
+                                }
+                                
+                                // Log detection
+                                _logger?.LogEvent($"INTEGRATED UNAUTHORIZED COPY DETECTED: {vaultFile.Name} found at {filePath}", "FileAccessInterceptor", LogLevel.Warning);
+
+                                // Get file modification time
+                                DateTime lastModified = DateTime.MinValue;
+                                try
+                                {
+                                    lastModified = File.GetLastWriteTime(filePath);
+                                }
+                                catch
+                                {
+                                    lastModified = DateTime.Now;
+                                }
+
+                                // Fire the unauthorized copy detection event
+                                UnauthorizedFileCopyDetected?.Invoke(this, new UnauthorizedFileCopyEventArgs
+                                {
+                                    FilePath = filePath,
+                                    FileName = vaultFile.Name,
+                                    FileSize = vaultFile.Size,
+                                    LastModified = lastModified,
+                                    Timestamp = DateTime.Now
+                                });
+
+                                return; // Process one violation at a time for better UX
+                            }
+                        }
+                    }
+                    catch
+                    {
+                        // Skip inaccessible locations
+                        continue;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error in integrated file copy violation check: {ex.Message}", "FileAccessInterceptor", LogLevel.Error);
+            }
+        }
         #endregion
 
         #region Private Methods - Core Logic
@@ -421,8 +631,24 @@ namespace Taktis_Lite_DLP
                 // Use ConfigureAwait(false) to avoid potential deadlocks
                 await ScanForVaultAccessAsync().ConfigureAwait(false);
                 
-                // FIXED: Also check for file copy violations - addresses TASK 3.3
-                await CheckForFileCopyViolationsAsync().ConfigureAwait(false);
+                // Requirements 1, 3 & 4: Integrated file copy violation detection
+                // Get reference to MainWindow for authorization lists
+                MainWindow? mainWindow = null;
+                try
+                {
+                    // Find the main window to access authorization methods
+                    await System.Windows.Application.Current.Dispatcher.InvokeAsync(() =>
+                    {
+                        mainWindow = System.Windows.Application.Current.MainWindow as MainWindow;
+                    });
+                }
+                catch
+                {
+                    // If we can't get the MainWindow, use basic checking
+                }
+                
+                // Call the enhanced file copy violation check with authorization integration
+                await CheckForFileCopyViolationsIntegratedAsync(mainWindow).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -1092,6 +1318,18 @@ namespace Taktis_Lite_DLP
         public string ProcessPath { get; set; } = null!;
         public uint ProcessId { get; set; }
         public FileAccessType AccessType { get; set; }
+        public DateTime Timestamp { get; set; }
+    }
+    
+    /// <summary>
+    /// Event arguments for unauthorized file copy detection events (Requirement 3)
+    /// </summary>
+    public class UnauthorizedFileCopyEventArgs : EventArgs
+    {
+        public string FilePath { get; set; } = null!;
+        public string FileName { get; set; } = null!;
+        public long FileSize { get; set; }
+        public DateTime LastModified { get; set; }
         public DateTime Timestamp { get; set; }
     }
     #endregion
