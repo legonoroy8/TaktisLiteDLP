@@ -86,6 +86,9 @@ namespace Taktis_Lite_DLP
         
         // Requirement 3: New event for unauthorized protected file copy detection
         public event EventHandler<UnauthorizedFileCopyEventArgs>? UnauthorizedFileCopyDetected;
+        
+        // Real-time file system move detector for move operations
+        private FileSystemMoveDetector? _fileMoveDetector;
         #endregion
 
         #region Constructor and Initialization
@@ -116,12 +119,50 @@ namespace Taktis_Lite_DLP
                 // Create a timer for periodic monitoring of processes accessing vault files
                 _monitoringTimer = new Timer(MonitorProcessesCallback, null, Timeout.Infinite, Timeout.Infinite);
                 
+                // Initialize Windows file system hook for real-time move detection
+                InitializeFileSystemHook();
+                
                 _logger?.LogEvent("FileAccessInterceptor initialized successfully");
             }
             catch (Exception ex)
             {
                 _logger?.LogEvent($"Error initializing FileAccessInterceptor: {ex.Message}");
                 throw;
+            }
+        }
+        
+        /// <summary>
+        /// Initialize the file system move detector for real-time file operation interception
+        /// </summary>
+        private void InitializeFileSystemHook()
+        {
+            try
+            {
+                _logger?.LogEvent($"[MOVE DETECTION] Initializing file system move detector for vault: {_vaultPath}", "FileAccessInterceptor");
+                _fileMoveDetector = new FileSystemMoveDetector(_vaultPath, _logger);
+                _fileMoveDetector.FileMoveDetected += OnFileMoveDetected;
+                
+                _logger?.LogEvent("[MOVE DETECTION] File system move detector initialized successfully", "FileAccessInterceptor");
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"[MOVE DETECTION] Error initializing file system move detector: {ex.Message}", "FileAccessInterceptor", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Handle file move detection events from the file system move detector
+        /// </summary>
+        private void OnFileMoveDetected(object sender, FileMoveInterceptionEventArgs e)
+        {
+            try
+            {
+                _logger?.LogEvent($"File move detected: {e.SourcePath} -> {e.DestinationPath} (Authorized: {e.IsAuthorized})", 
+                    "FileAccessInterceptor");
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error handling file move detection: {ex.Message}", "FileAccessInterceptor", LogLevel.Error);
             }
         }
         #endregion
@@ -147,6 +188,18 @@ namespace Taktis_Lite_DLP
                 // Get baseline of current processes
                 await UpdateProcessBaselineAsync();
                 
+                // Start file system move detector for real-time move detection
+                if (_fileMoveDetector != null)
+                {
+                    _logger?.LogEvent("[MOVE DETECTION] Starting file system move detector", "FileAccessInterceptor");
+                    _fileMoveDetector.StartMonitoring();
+                    _logger?.LogEvent("[MOVE DETECTION] File system move detector started successfully", "FileAccessInterceptor");
+                }
+                else
+                {
+                    _logger?.LogEvent("[MOVE DETECTION] WARNING: File system move detector is null", "FileAccessInterceptor", LogLevel.Warning);
+                }
+                
                 _logger?.LogEvent("FileAccessInterceptor monitoring started", "FileAccessInterceptor");
             }
             catch (Exception ex)
@@ -169,6 +222,12 @@ namespace Taktis_Lite_DLP
             {
                 _isMonitoring = false;
                 _monitoringTimer?.Change(Timeout.Infinite, Timeout.Infinite);
+                
+                // Stop file system move detector
+                if (_fileMoveDetector != null)
+                {
+                    _fileMoveDetector.StopMonitoring();
+                }
                 
                 lock (_lockObject)
                 {
@@ -1081,6 +1140,7 @@ namespace Taktis_Lite_DLP
 
                     // Dispose managed resources
                     _monitoringTimer?.Dispose();
+                    _fileMoveDetector?.Dispose();
                     _trackedProcesses?.Clear();
                     _authorizedProcesses?.Clear();
                 }
