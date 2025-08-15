@@ -562,17 +562,8 @@ namespace TaktisLiteDLP
                 // Update settings via SettingsManager
                 _settingsManager.UpdateSettings(settings);
                 
-                // Show appealing success message
-                MessageBox.Show("🎉 SUCCESS! \n\n" +
-                              "Your settings have been applied successfully and are now active.\n\n" +
-                              "✓ Protection settings updated\n" +
-                              "✓ Process configurations saved\n" +
-                              "✓ Password preferences applied\n" +
-                              "✓ All changes automatically saved\n\n" +
-                              "Your Taktis Lite DLP is now configured according to your preferences.",
-                              "Settings Successfully Applied",
-                              MessageBoxButton.OK,
-                              MessageBoxImage.Information);
+                // Settings applied successfully - no confirmation message needed
+                // User feedback will be provided through vault configuring progress dialog if vault changes
 
                 _hasUnsavedChanges = false;
                 UpdateApplyButtonState();

@@ -38,6 +38,18 @@ namespace TaktisLiteDLP
         private int _clipboardViolationCount = 0;
         private int _fileAccessViolationCount = 0;
         
+        // File Deletion Protection
+        private FileSystemDeleteDetector? _deleteDetector;
+        private VaultConfiguringProgressDialog? _progressDialog;
+        
+        // Vault configuration tracking
+        private string? _lastConfiguredVaultPath;
+        private bool _vaultConfigurationCompleted = false;
+        
+        // Coordination between move and delete detectors to prevent double flagging
+        private readonly HashSet<string> _recentMoveOperations = new HashSet<string>();
+        private readonly object _moveDeleteCoordinationLock = new object();
+        
         // Settings integration
         private SettingsManager _settingsManager;
         
@@ -114,8 +126,13 @@ namespace TaktisLiteDLP
             // Show the dialog and check if user selected a folder
             if (folderDialog.ShowDialog() == WinForms.DialogResult.OK)
             {
+                string newVaultPath = folderDialog.SelectedPath;
+                
+                // Check if this is a different vault path
+                bool vaultPathChanged = !string.Equals(_selectedVaultPath, newVaultPath, StringComparison.OrdinalIgnoreCase);
+                
                 // Store the selected path
-                _selectedVaultPath = folderDialog.SelectedPath;
+                _selectedVaultPath = newVaultPath;
                 
                 // Update UI to show vault is now protected
                 UpdateProtectionStatus(true);
@@ -126,15 +143,15 @@ namespace TaktisLiteDLP
                 // Phase 2: Start clipboard and file access monitoring  
                 StartPhase2Monitoring(_selectedVaultPath);
                 
-                // Show confirmation message
-                MessageBox.Show($"Vault selected: {_selectedVaultPath}\n\n" +
-                              $"✅ Vault folder monitoring (Phase 1)\n" +
-                              $"✅ Clipboard protection (Phase 2)\n" +
-                              $"✅ File access interception (Phase 2)\n\n" +
-                              $"Your vault is now fully protected!", 
-                              "Vault Protection Active", 
-                              MessageBoxButton.OK, 
-                              MessageBoxImage.Information);
+                // Only start file deletion protection with progress dialog if vault path changed or never configured
+                if (vaultPathChanged || !_vaultConfigurationCompleted || !string.Equals(_lastConfiguredVaultPath, newVaultPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    // Start file deletion protection with progress dialog
+                    _ = Task.Run(async () => await StartFileDeletionProtectionAsync(_selectedVaultPath));
+                }
+                
+                // Vault selection completed - no confirmation message needed
+                // User feedback will be provided through vault configuring progress dialog
             }
         }
 
@@ -381,6 +398,57 @@ namespace TaktisLiteDLP
         {
             AddPendingFileCopy(filePath);
         }
+        
+        /// <summary>
+        /// Marks a file operation as being handled to prevent double flagging
+        /// This prevents both move and delete detectors from showing dialogs for the same operation
+        /// </summary>
+        /// <param name="filePath">File path of the operation</param>
+        /// <param name="operationType">Type of operation (move, delete, copy)</param>
+        /// <returns>True if this is the first time this operation was registered, false if already being handled</returns>
+        public bool RegisterFileOperation(string filePath, string operationType)
+        {
+            lock (_moveDeleteCoordinationLock)
+            {
+                string operationKey = $"{filePath}_{operationType}";
+                
+                if (_recentMoveOperations.Contains(operationKey))
+                {
+                    _logger?.LogEvent($"[COORDINATION] File operation already being handled: {operationKey}", "MainWindow");
+                    return false; // Already being handled
+                }
+                
+                _recentMoveOperations.Add(operationKey);
+                _logger?.LogEvent($"[COORDINATION] Registered file operation: {operationKey}", "MainWindow");
+                
+                // Clean up old operations after 30 seconds to prevent memory buildup
+                Task.Delay(TimeSpan.FromSeconds(30)).ContinueWith(_ =>
+                {
+                    lock (_moveDeleteCoordinationLock)
+                    {
+                        _recentMoveOperations.Remove(operationKey);
+                        _logger?.LogEvent($"[COORDINATION] Cleaned up file operation: {operationKey}", "MainWindow");
+                    }
+                });
+                
+                return true; // First time registering this operation
+            }
+        }
+        
+        /// <summary>
+        /// Checks if a file operation is currently being handled by another detector
+        /// </summary>
+        /// <param name="filePath">File path to check</param>
+        /// <param name="operationType">Type of operation to check</param>
+        /// <returns>True if operation is already being handled</returns>
+        public bool IsFileOperationBeingHandled(string filePath, string operationType)
+        {
+            lock (_moveDeleteCoordinationLock)
+            {
+                string operationKey = $"{filePath}_{operationType}";
+                return _recentMoveOperations.Contains(operationKey);
+            }
+        }
 
         #region Phase 1: VaultWatcher Integration
         
@@ -583,7 +651,8 @@ namespace TaktisLiteDLP
         {
             try
             {
-                _fileAccessInterceptor = new FileAccessInterceptor(vaultPath, _logger, _settingsManager);
+                // Pass 'this' reference to enable coordination between move and delete detectors
+                _fileAccessInterceptor = new FileAccessInterceptor(vaultPath, _logger, _settingsManager, this);
                 
                 // Subscribe to file access violation events
                 _fileAccessInterceptor.FileAccessViolationDetected += OnFileAccessViolation;
@@ -1013,8 +1082,42 @@ namespace TaktisLiteDLP
                     {
                         _logger?.LogEvent("Master switch enabled - starting monitoring", "MainWindow");
                         
-                        StartVaultWatcher(_selectedVaultPath);
-                        StartPhase2Monitoring(_selectedVaultPath);
+                        // Check if monitoring components are already active to prevent redundant starts
+                        bool vaultWatcherActive = _vaultWatcher != null;
+                        bool phase2MonitoringActive = _clipboardWatcher != null || _fileAccessInterceptor != null;
+                        bool deletionProtectionActive = _deleteDetector != null;
+                        
+                        if (!vaultWatcherActive)
+                        {
+                            StartVaultWatcher(_selectedVaultPath);
+                        }
+                        
+                        if (!phase2MonitoringActive)
+                        {
+                            StartPhase2Monitoring(_selectedVaultPath);
+                        }
+                        
+                        // Only start file deletion protection if it's not already active AND vault needs configuration
+                        if (!deletionProtectionActive)
+                        {
+                            // Check if vault configuration is needed
+                            bool needsVaultConfiguration = !_vaultConfigurationCompleted || 
+                                                          !string.Equals(_lastConfiguredVaultPath, _selectedVaultPath, StringComparison.OrdinalIgnoreCase);
+                            
+                            if (needsVaultConfiguration)
+                            {
+                                _ = Task.Run(async () => await StartFileDeletionProtectionAsync(_selectedVaultPath));
+                            }
+                            else
+                            {
+                                // Start without progress dialog if already configured
+                                _deleteDetector = new FileSystemDeleteDetector(_selectedVaultPath, _logger);
+                                _deleteDetector.FileDeleteAttempted += OnFileDeleteAttempted;
+                                _deleteDetector.BackupCreated += OnBackupCreated;
+                                _deleteDetector.BackupRestored += OnBackupRestored;
+                                _ = Task.Run(async () => await _deleteDetector.StartProtectionAsync(null));
+                            }
+                        }
                         
                         UpdateProtectionStatus(true);
                     }
@@ -1038,6 +1141,7 @@ namespace TaktisLiteDLP
                     
                     StopVaultWatcher();
                     StopPhase2Monitoring();
+                    StopFileDeletionProtection();
                     
                     UpdateProtectionStatus(false);
                     
@@ -1069,6 +1173,185 @@ namespace TaktisLiteDLP
             catch (Exception ex)
             {
                 _logger?.LogEvent($"Error synchronizing authorized processes: {ex.Message}", "MainWindow", LogLevel.Error);
+            }
+        }
+        
+        #endregion
+        
+        #region File Deletion Protection Integration
+        
+        /// <summary>
+        /// Starts file deletion protection with progress dialog feedback
+        /// This initializes the backup system and deletion monitoring
+        /// </summary>
+        /// <param name="vaultPath">Path of the vault to protect</param>
+        private async Task StartFileDeletionProtectionAsync(string vaultPath)
+        {
+            try
+            {
+                // Show progress dialog on UI thread
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    _progressDialog = new VaultConfiguringProgressDialog();
+                    _progressDialog.Owner = this;
+                    _progressDialog.Show();
+                });
+                
+                _logger?.LogEvent($"Starting file deletion protection for vault: {vaultPath}", "MainWindow");
+                
+                // Initialize the file system delete detector
+                _deleteDetector = new FileSystemDeleteDetector(vaultPath, _logger);
+                
+                // Subscribe to deletion events
+                _deleteDetector.FileDeleteAttempted += OnFileDeleteAttempted;
+                _deleteDetector.BackupCreated += OnBackupCreated;
+                _deleteDetector.BackupRestored += OnBackupRestored;
+                
+                // Start monitoring with progress updates
+                bool success = await _deleteDetector.StartProtectionAsync((progress, message) =>
+                {
+                    // Update progress dialog on UI thread
+                    Dispatcher.InvokeAsync(() =>
+                    {
+                        _progressDialog?.UpdateProgress(progress, message);
+                    });
+                });
+                
+                if (success)
+                {
+                    _logger?.LogEvent("File deletion protection started successfully", "MainWindow");
+                    
+                    // Mark vault as configured
+                    _lastConfiguredVaultPath = vaultPath;
+                    _vaultConfigurationCompleted = true;
+                    
+                    // Complete the progress dialog
+                    await Dispatcher.InvokeAsync(() =>
+                    {
+                        _progressDialog?.CompleteProgress("Vault configuration completed successfully!");
+                    });
+                }
+                else
+                {
+                    _logger?.LogEvent("Failed to start file deletion protection", "MainWindow", LogLevel.Error);
+                    
+                    // Show error in progress dialog
+                    await Dispatcher.InvokeAsync(() =>
+                    {
+                        _progressDialog?.CompleteProgress("Error: Failed to configure vault protection", true);
+                    });
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Exception starting file deletion protection: {ex.Message}", "MainWindow", LogLevel.Error);
+                
+                // Show error in progress dialog
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    _progressDialog?.CompleteProgress($"Configuration error: {ex.Message}", true);
+                });
+            }
+        }
+        
+        /// <summary>
+        /// Stops file deletion protection and cleans up resources
+        /// </summary>
+        private void StopFileDeletionProtection()
+        {
+            try
+            {
+                if (_deleteDetector != null)
+                {
+                    // Unsubscribe from events
+                    _deleteDetector.FileDeleteAttempted -= OnFileDeleteAttempted;
+                    _deleteDetector.BackupCreated -= OnBackupCreated;
+                    _deleteDetector.BackupRestored -= OnBackupRestored;
+                    
+                    // Stop and dispose
+                    _deleteDetector.StopProtection();
+                    _deleteDetector.Dispose();
+                    _deleteDetector = null;
+                    
+                    _logger?.LogEvent("File deletion protection stopped", "MainWindow");
+                }
+                
+                // Close progress dialog if still open
+                _progressDialog?.Close();
+                _progressDialog = null;
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error stopping file deletion protection: {ex.Message}", "MainWindow", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Handle file deletion attempt events
+        /// </summary>
+        /// <param name="sender">FileSystemDeleteDetector</param>
+        /// <param name="e">Deletion event details</param>
+        private void OnFileDeleteAttempted(object? sender, FileDeleteAttemptEventArgs e)
+        {
+            try
+            {
+                _logger?.LogEvent($"File deletion attempt detected: {e.FilePath} by {e.ProcessName} (Action: {e.Action})", "MainWindow", LogLevel.Warning);
+                
+                // Update UI on main thread
+                Dispatcher.Invoke(() =>
+                {
+                    UpdateProtectionStatusWithActivity(true, $"Delete blocked: {System.IO.Path.GetFileName(e.FilePath)}");
+                });
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error handling file deletion attempt: {ex.Message}", "MainWindow", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Handle backup creation events
+        /// </summary>
+        /// <param name="sender">FileSystemDeleteDetector</param>
+        /// <param name="e">Backup event details</param>
+        private void OnBackupCreated(object? sender, BackupEventArgs e)
+        {
+            try
+            {
+                _logger?.LogEvent($"Backup created for {e.OriginalPath}: {e.BackupPath}", "MainWindow");
+                
+                // Update UI silently for backup operations
+                Dispatcher.Invoke(() =>
+                {
+                    UpdateProtectionStatusWithActivity(true, $"Backup: {System.IO.Path.GetFileName(e.OriginalPath)}");
+                });
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error handling backup creation: {ex.Message}", "MainWindow", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Handle backup restoration events
+        /// </summary>
+        /// <param name="sender">FileSystemDeleteDetector</param>
+        /// <param name="e">Backup event details</param>
+        private void OnBackupRestored(object? sender, BackupEventArgs e)
+        {
+            try
+            {
+                _logger?.LogEvent($"File restored from backup: {e.OriginalPath} from {e.BackupPath}", "MainWindow");
+                
+                // Update UI to show restoration
+                Dispatcher.Invoke(() =>
+                {
+                    UpdateProtectionStatusWithActivity(true, $"Restored: {System.IO.Path.GetFileName(e.OriginalPath)}");
+                });
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error handling backup restoration: {ex.Message}", "MainWindow", LogLevel.Error);
             }
         }
         
@@ -1478,6 +1761,10 @@ namespace TaktisLiteDLP
                                 // User chose to delete the file
                                 Task.Run(() => DeleteUnauthorizedFile(e.FilePath, "Unauthorized copy"));
                                 _logger?.LogEvent($"User chose to DELETE unauthorized file copy: {e.FilePath}", "MainWindow");
+                                
+                                // Clear clipboard to prevent pasting protected data
+                                ClearClipboard();
+                                _logger?.LogEvent("Clipboard cleared after denying unauthorized file copy", "MainWindow");
                                 break;
                                 
                             case UnauthorizedFileCopyResult.Ignore:
@@ -1560,6 +1847,9 @@ namespace TaktisLiteDLP
                 
                 // Phase 2 cleanup: Stop clipboard and file access monitoring
                 StopPhase2Monitoring();
+                
+                // Stop file deletion protection
+                StopFileDeletionProtection();
                 
                 // Clear temporary authorizations
                 _temporaryAuthorizations.Clear();

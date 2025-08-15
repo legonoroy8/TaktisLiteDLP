@@ -79,6 +79,9 @@ namespace Taktis_Lite_DLP
         private HashSet<string> _authorizedProcesses;
         private readonly object _lockObject = new object();
         private bool _disposed = false;
+        
+        // Reference to MainWindow for coordination between move and delete detectors
+        private readonly MainWindow? _mainWindow;
 
         // Events for file access violations
         public event EventHandler<FileAccessViolationEventArgs>? FileAccessViolationDetected;
@@ -97,11 +100,14 @@ namespace Taktis_Lite_DLP
         /// </summary>
         /// <param name="vaultPath">Path to the secure vault folder</param>
         /// <param name="logger">Logger instance for recording events</param>
-        public FileAccessInterceptor(string vaultPath, Logger logger, SettingsManager? settingsManager = null)
+        /// <param name="settingsManager">Settings manager for authorization</param>
+        /// <param name="mainWindow">Reference to MainWindow for coordination</param>
+        public FileAccessInterceptor(string vaultPath, Logger logger, SettingsManager? settingsManager = null, MainWindow? mainWindow = null)
         {
             _vaultPath = vaultPath ?? throw new ArgumentNullException(nameof(vaultPath));
             _logger = logger ?? throw new ArgumentNullException(nameof(logger));
             _settingsManager = settingsManager ?? SettingsManager.Instance;
+            _mainWindow = mainWindow; // Store reference for coordination
             
             _trackedProcesses = new ConcurrentDictionary<uint, ProcessInfo>();
             _authorizedProcesses = new HashSet<string>();

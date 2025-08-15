@@ -274,9 +274,9 @@
                                     <StackPanel Name="SetPasswordPanel" Visibility="Visible">
                                         <TextBlock Text="Set Password:" FontWeight="SemiBold" Margin="0,0,0,5" Foreground="#FF2C5F5F"/>
                                         <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
-                                            <PasswordBox Name="NewPasswordBox" Width="200" Height="30" Margin="0,0,10,0"/>
+                                            <PasswordBox Name="NewPasswordBox" Width="200" Height="30" Margin="0,0,10,0" KeyDown="PasswordBox_KeyDown"/>
                                             <PasswordBox Name="ConfirmPasswordBox" Width="200" Height="30" Margin="0,0,10,0" 
-                                                         ToolTip="Confirm password"/>
+                                                         ToolTip="Confirm password" KeyDown="PasswordBox_KeyDown"/>
                                             <Button Name="SetPasswordButton" Content="Set Password" Width="100" Height="30" 
                                                     Style="{StaticResource ActionButtonStyle}" Click="SetPassword_Click"/>
                                         </StackPanel>
@@ -289,15 +289,15 @@
                                         <TextBlock Text="Change Password:" FontWeight="SemiBold" Margin="0,0,0,5" Foreground="#FF2C5F5F"/>
                                         <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
                                             <TextBlock Text="Current:" Width="80" VerticalAlignment="Center"/>
-                                            <PasswordBox Name="CurrentPasswordBox" Width="200" Height="30" Margin="0,0,0,0"/>
+                                            <PasswordBox Name="CurrentPasswordBox" Width="200" Height="30" Margin="0,0,0,0" KeyDown="PasswordBox_KeyDown"/>
                                         </StackPanel>
                                         <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
                                             <TextBlock Text="New:" Width="80" VerticalAlignment="Center"/>
-                                            <PasswordBox Name="ChangeNewPasswordBox" Width="200" Height="30" Margin="0,0,0,0"/>
+                                            <PasswordBox Name="ChangeNewPasswordBox" Width="200" Height="30" Margin="0,0,0,0" KeyDown="PasswordBox_KeyDown"/>
                                         </StackPanel>
                                         <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
                                             <TextBlock Text="Confirm:" Width="80" VerticalAlignment="Center"/>
-                                            <PasswordBox Name="ChangeConfirmPasswordBox" Width="200" Height="30" Margin="0,0,10,0"/>
+                                            <PasswordBox Name="ChangeConfirmPasswordBox" Width="200" Height="30" Margin="0,0,10,0" KeyDown="PasswordBox_KeyDown"/>
                                             <Button Name="ChangePasswordButton" Content="Change Password" Width="120" Height="30" 
                                                     Style="{StaticResource ActionButtonStyle}" Click="ChangePassword_Click"/>
                                         </StackPanel>
