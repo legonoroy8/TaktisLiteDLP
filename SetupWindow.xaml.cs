@@ -17,6 +17,9 @@ namespace TaktisLiteDLP
         {
             InitializeComponent();
             UpdatePageIndicator();
+            
+            // Ensure proper initial button states
+            UpdateCarousel();
         }
 
         #region Window Chrome Methods
@@ -48,13 +51,6 @@ namespace TaktisLiteDLP
         {
             if (_currentPage < TotalPages)
             {
-                // Do not allow advancing past page 5 without serial code verification
-                if (_currentPage == 5)
-                {
-                    VerifySerialCode_Click(sender, e); 
-                    return; // Stop here, verification will handle navigation
-                }
-
                 _currentPage++;
                 UpdateCarousel();
             }
@@ -99,10 +95,25 @@ namespace TaktisLiteDLP
             BackButton.IsEnabled = _currentPage > 1;
             NextButton.Content = _currentPage == TotalPages ? "Finish" : "Next →";
 
-            // Logic for the final page transition
-            if (_currentPage == TotalPages)
+            // Logic for page-specific button states
+            if (_currentPage == 5)
             {
-                NextButton.IsEnabled = false; // Disable until password is created
+                // Page 5: Disable Next button until serial code is verified
+                NextButton.IsEnabled = false;
+                
+                // Reset the serial code validation state when entering page 5
+                SerialCodeErrorMessage.Visibility = Visibility.Collapsed;
+                SerialCodeSuccessMessage.Visibility = Visibility.Collapsed;
+            }
+            else if (_currentPage == TotalPages) // Page 6
+            {
+                // Page 6: Disable Finish button until password is created  
+                NextButton.IsEnabled = false;
+            }
+            else
+            {
+                // Pages 1-4: Enable Next button
+                NextButton.IsEnabled = true;
             }
 
             UpdatePageIndicator();
@@ -121,6 +132,39 @@ namespace TaktisLiteDLP
 
         #region Page 5: Serial Code Verification
 
+        private void SerialCodeTextBox_TextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
+        {
+            var textBox = sender as System.Windows.Controls.TextBox;
+            if (textBox == null) return;
+
+            // Get current cursor position
+            int cursorPosition = textBox.SelectionStart;
+            
+            // Remove all non-alphanumeric characters for processing
+            string cleanText = System.Text.RegularExpressions.Regex.Replace(textBox.Text.ToUpper(), "[^A-Z0-9]", "");
+            
+            // Format the text with dashes every 5 characters
+            string formattedText = "";
+            for (int i = 0; i < cleanText.Length && i < 25; i++)
+            {
+                if (i > 0 && i % 5 == 0)
+                {
+                    formattedText += "-";
+                }
+                formattedText += cleanText[i];
+            }
+
+            // Update textbox without triggering this event again
+            textBox.TextChanged -= SerialCodeTextBox_TextChanged;
+            textBox.Text = formattedText;
+            textBox.TextChanged += SerialCodeTextBox_TextChanged;
+
+            // Restore cursor position, accounting for added dashes
+            int dashesBeforeCursor = (cursorPosition / 6) + ((cursorPosition % 6 == 0 && cursorPosition > 0) ? -1 : 0);
+            int newCursorPosition = Math.Min(cursorPosition + dashesBeforeCursor, formattedText.Length);
+            textBox.SelectionStart = newCursorPosition;
+        }
+
         private void VerifySerialCode_Click(object sender, RoutedEventArgs e)
         {
             string serialCode = SerialCodeTextBox.Text;
@@ -128,15 +172,20 @@ namespace TaktisLiteDLP
 
             if (settingsManager.ValidateSerialCode(serialCode))
             {
-                // Correct serial code, proceed to page 6
+                // Correct serial code - show success message and enable Next button
                 SerialCodeErrorMessage.Visibility = Visibility.Collapsed;
-                _currentPage = 6;
-                UpdateCarousel();
+                SerialCodeSuccessMessage.Visibility = Visibility.Visible;
+                NextButton.IsEnabled = true;
+                
+                // Log successful verification
+                System.Diagnostics.Debug.WriteLine("Serial code verified successfully");
             }
             else
             {
-                // Incorrect serial code, show error
+                // Incorrect serial code - show error and keep Next button disabled
                 SerialCodeErrorMessage.Visibility = Visibility.Visible;
+                SerialCodeSuccessMessage.Visibility = Visibility.Collapsed;
+                NextButton.IsEnabled = false;
             }
         }
 
@@ -146,6 +195,16 @@ namespace TaktisLiteDLP
 
         private void CreatePassword_Click(object sender, RoutedEventArgs e)
         {
+            var settingsManager = SettingsManager.Instance;
+            
+            // If password is already set and Finish button was clicked, finish setup
+            if (settingsManager.IsPasswordSet() && NextButton.IsEnabled)
+            {
+                FinishSetup();
+                return;
+            }
+
+            // Otherwise, create the password
             string newPassword = NewPasswordBox.Password;
             string confirmPassword = ConfirmPasswordBox.Password;
 
@@ -156,7 +215,6 @@ namespace TaktisLiteDLP
                 return;
             }
 
-            var settingsManager = SettingsManager.Instance;
             bool success = settingsManager.SetPassword(newPassword);
 
             if (success)
@@ -167,13 +225,17 @@ namespace TaktisLiteDLP
                 NewPasswordBox.IsEnabled = false;
                 ConfirmPasswordBox.IsEnabled = false;
 
-                // Optionally, automatically close the window after a delay
-                var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+                // Enable the Finish button now that password is created
+                NextButton.IsEnabled = true;
+
+                // Enable the Finish button and prepare for manual finish
+                // Remove automatic MainWindow creation to avoid duplicates
+                var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
                 timer.Tick += (s, args) => 
                 {
                     timer.Stop();
-                    this.DialogResult = true; // Indicate success
-                    this.Close();
+                    // Just enable finish button - let user manually finish
+                    NextButton.Content = "Finish Setup";
                 };
                 timer.Start();
             }
@@ -182,6 +244,33 @@ namespace TaktisLiteDLP
                 PasswordErrorMessage.Text = "❌ An error occurred while setting the password.";
                 PasswordErrorMessage.Visibility = Visibility.Visible;
                 PasswordSuccessMessage.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        private void FinishSetup()
+        {
+            try
+            {
+                // Launch the MainWindow
+                var mainWindow = new MainWindow();
+                mainWindow.Show();
+                
+                // Mark setup as successful
+                this.DialogResult = true;
+                
+                // Close the setup window
+                this.Close();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Error launching main application: {ex.Message}", 
+                              "Launch Error", 
+                              MessageBoxButton.OK, 
+                              MessageBoxImage.Error);
+                
+                // Still mark as successful since setup completed
+                this.DialogResult = true;
+                this.Close();
             }
         }
 

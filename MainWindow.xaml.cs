@@ -41,6 +41,7 @@ namespace TaktisLiteDLP
         // File Deletion Protection
         private FileSystemDeleteDetector? _deleteDetector;
         private VaultConfiguringProgressDialog? _progressDialog;
+        private GitLikeBackupManager? _gitBackupManager;
         
         // Vault configuration tracking
         private string? _lastConfiguredVaultPath;
@@ -81,30 +82,48 @@ namespace TaktisLiteDLP
         /// </summary>
         public MainWindow()
         {
-            InitializeComponent();
-            
-            // Phase 1: Initialize core components
-            _logger = new Logger();
-            _logger.LogEvent("Taktis Lite DLP started", "MainWindow");
-            
-            // Initialize settings management
-            _settingsManager = SettingsManager.Instance;
-            _settingsManager.SettingsChanged += OnSettingsChanged;
-            
-            // Set initial state based on settings
-            bool masterEnabled = _settingsManager.MasterSwitchEnabled;
-            _masterToggleEnabled = masterEnabled; // Sync internal state
-            
-            UpdateProtectionStatus(masterEnabled && !string.IsNullOrEmpty(_selectedVaultPath));
-            
-            // Update toggle UI to match settings state
-            UpdateToggleUI(masterEnabled);
-            
-            // Ensure window is centered on screen
-            this.WindowStartupLocation = WindowStartupLocation.CenterScreen;
-            
-            // Register cleanup event
-            this.Closing += Window_Closing;
+            try
+            {
+                InitializeComponent();
+                
+                // Phase 1: Initialize core components
+                _logger = new Logger();
+                _logger.LogEvent("Taktis Lite DLP started", "MainWindow");
+                
+                // Initialize settings management
+                _settingsManager = SettingsManager.Instance;
+                _settingsManager.SettingsChanged += OnSettingsChanged;
+                
+                // Set initial state based on settings
+                bool masterEnabled = _settingsManager.MasterSwitchEnabled;
+                _masterToggleEnabled = masterEnabled; // Sync internal state
+                
+                UpdateProtectionStatus(masterEnabled && !string.IsNullOrEmpty(_selectedVaultPath));
+                
+                // Update toggle UI to match settings state
+                UpdateToggleUI(masterEnabled);
+                
+                // Ensure window is centered on screen
+                this.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+                
+                // Register cleanup event
+                this.Closing += Window_Closing;
+            }
+            catch (Exception ex)
+            {
+                // Log initialization error and show user-friendly message
+                _logger?.LogEvent($"MainWindow initialization error: {ex.Message}", "MainWindow", LogLevel.Error);
+                
+                MessageBox.Show(
+                    $"An error occurred while initializing the application:\n\n{ex.Message}\n\n" +
+                    "Please restart the application or contact support if the problem persists.",
+                    "Initialization Error",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error);
+                
+                // Close this window to prevent further issues
+                Close();
+            }
         }
 
         /// <summary>
@@ -350,6 +369,48 @@ namespace TaktisLiteDLP
         private void CloseWindow_Click(object sender, RoutedEventArgs e)
         {
             this.Close();
+        }
+        
+        /// <summary>
+        /// Reset setup completion status to simulate first-time installation
+        /// This temporary button allows testing setup window workflow
+        /// </summary>
+        private void ResetSetup_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                // Show confirmation dialog
+                var result = MessageBox.Show(
+                    "This will reset all settings and passwords. The application will exit and when restarted, will show the setup window.\n\nContinue?",
+                    "Reset Setup Confirmation",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Warning);
+                
+                if (result == MessageBoxResult.Yes)
+                {
+                    // Reset settings
+                    _settingsManager?.ResetAllSettings();
+                    
+                    // Clear vault backup data
+                    _gitBackupManager?.ClearBackupAsync();
+                    
+                    // Log the reset
+                    _logger?.LogEvent("Setup status reset by user - application will restart in first-time mode", "MainWindow", LogLevel.Warning);
+                    
+                    // Show message and close
+                    MessageBox.Show("Setup has been reset. Please restart the application.", "Setup Reset Complete", 
+                                  MessageBoxButton.OK, MessageBoxImage.Information);
+                    
+                    // Close application
+                    Application.Current.Shutdown();
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error resetting setup: {ex.Message}", "MainWindow", LogLevel.Error);
+                MessageBox.Show($"Error resetting setup: {ex.Message}", "Reset Error", 
+                              MessageBoxButton.OK, MessageBoxImage.Error);
+            }
         }
         
         /// <summary>

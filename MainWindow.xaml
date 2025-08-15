@@ -312,7 +312,7 @@
                     
                     <!-- Help Button -->
                     <Button Content="❓ Help" Width="140" Height="45" 
-                            FontSize="14" FontWeight="Medium"
+                            FontSize="14" FontWeight="Medium" Margin="0,0,15,0"
                             BorderThickness="2" Cursor="Hand"
                             Click="OpenHelp_Click">
                         <Button.Style>
@@ -330,6 +330,36 @@
                                             <ControlTemplate.Triggers>
                                                 <Trigger Property="IsMouseOver" Value="True">
                                                     <Setter TargetName="border" Property="Background" Value="#FF4A9E9E"/>
+                                                    <Setter TargetName="contentPresenter" Property="TextBlock.Foreground" Value="White"/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </Button.Style>
+                    </Button>
+                    
+                    <!-- Reset Setup Button (Temporary) -->
+                    <Button Content="🔄 Reset Setup" Width="140" Height="45" 
+                            FontSize="14" FontWeight="Medium"
+                            BorderThickness="2" Cursor="Hand"
+                            Click="ResetSetup_Click">
+                        <Button.Style>
+                            <Style TargetType="Button">
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="Button">
+                                            <Border Name="border" CornerRadius="22" 
+                                                    BorderBrush="#FFE74C3C" BorderThickness="2"
+                                                    Background="Transparent" Padding="15,0">
+                                                <ContentPresenter Name="contentPresenter" HorizontalAlignment="Center" 
+                                                                  VerticalAlignment="Center"
+                                                                  TextBlock.Foreground="#FFE74C3C"/>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="border" Property="Background" Value="#FFE74C3C"/>
                                                     <Setter TargetName="contentPresenter" Property="TextBlock.Foreground" Value="White"/>
                                                 </Trigger>
                                             </ControlTemplate.Triggers>

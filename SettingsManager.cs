@@ -1,4 +1,4 @@
-// SOFTWARE SERIAL CODE: 00000-00000-00000-00000-00000 (This should be changed to a secure randomly generated 25-character code)
+// SOFTWARE SERIAL CODE: 00000-00000-00000-00000-00000 [line 477](This should be changed to a secure randomly generated 25-character code)
 // This serial code is used for password recovery functionality - keep this secure and change from default
 using System;
 using System.Collections.Generic;
@@ -607,6 +607,62 @@ namespace TaktisLiteDLP
             catch (Exception ex)
             {
                 _logger?.LogEvent($"Error saving settings: {ex.Message}", "SettingsManager", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Resets all settings to defaults and deletes setup completion flag
+        /// This simulates a first-time installation scenario
+        /// </summary>
+        public void ResetAllSettings()
+        {
+            try
+            {
+                lock (_lockObject)
+                {
+                    // Reset to default settings
+                    _currentSettings = new TaktisSettings();
+                    
+                    // Save the reset settings
+                    SaveSettings();
+                    
+                    _logger?.LogEvent("All settings reset to defaults", "SettingsManager", LogLevel.Warning);
+                }
+                
+                // Delete setup completion flag file to simulate first-time run
+                var setupFlagFile = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    "TaktisLiteDLP", "setup_completed.flag");
+                    
+                if (File.Exists(setupFlagFile))
+                {
+                    File.Delete(setupFlagFile);
+                    _logger?.LogEvent("Setup completion flag deleted - next run will show setup window", "SettingsManager", LogLevel.Warning);
+                }
+                
+                // Also try to clear any application data directory entirely
+                var appDataDir = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    "TaktisLiteDLP");
+                    
+                if (Directory.Exists(appDataDir))
+                {
+                    try
+                    {
+                        Directory.Delete(appDataDir, true);
+                        _logger?.LogEvent("Application data directory cleared completely", "SettingsManager", LogLevel.Warning);
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger?.LogEvent($"Could not fully clear application data directory: {ex.Message}", "SettingsManager", LogLevel.Warning);
+                    }
+                }
+                
+                _logger?.LogEvent("Complete settings reset performed - application will behave as first-time installation", "SettingsManager", LogLevel.Warning);
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error during complete settings reset: {ex.Message}", "SettingsManager", LogLevel.Error);
             }
         }
         

@@ -2,7 +2,7 @@
 <Window x:Class="TaktisLiteDLP.SetupWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Taktis Lite DLP - Initial Setup" Height="600" Width="900"
+        Title="Taktis Lite DLP - Initial Setup" Height="700" Width="900"
         WindowStartupLocation="CenterScreen"
         ResizeMode="NoResize"
         Background="Transparent"
@@ -421,7 +421,8 @@
                                          BorderBrush="#FF4A9E9E"
                                          BorderThickness="2"
                                          Padding="8"
-                                         Text="00000-00000-00000-00000-00000"
+                                         Text="XXXXX-XXXXX-XXXXX-XXXXX-XXXXX"
+                                         TextChanged="SerialCodeTextBox_TextChanged"
                                          Margin="0,0,0,15"/>
                                 
                                 <!-- Error Message -->
@@ -432,6 +433,15 @@
                                            HorizontalAlignment="Center"
                                            Visibility="Collapsed"
                                            Margin="0,0,0,12"/>
+                                
+                                <!-- Success Message -->
+                                <TextBlock Name="SerialCodeSuccessMessage" 
+                                           Text="✅ SERIAL CODE NUMBER is valid"
+                                           FontSize="12"
+                                           Foreground="#FF28A745"
+                                           HorizontalAlignment="Center"
+                                           Visibility="Collapsed"
+                                           Margin="0,0,0,15"/>
                                 
                                 <!-- Verify Button -->
                                 <Button Name="VerifySerialCodeButton" 
@@ -507,7 +517,7 @@
                 </Border>
                 
                 <!-- Page 6: Set New Password -->
-                <Border Name="Page6" CornerRadius="15" Padding="40" Visibility="Collapsed">
+                <Border Name="Page6" CornerRadius="15" Padding="25" Visibility="Collapsed">
                     <Border.Background>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
                             <GradientStop Color="#FFE6F9F9" Offset="0"/>
@@ -519,27 +529,27 @@
                     </Border.Effect>
                     
                     <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
-                        <TextBlock Text="🔒" FontSize="48" HorizontalAlignment="Center" Margin="0,0,0,30"/>
+                        <TextBlock Text="🔒" FontSize="36" HorizontalAlignment="Center" Margin="0,0,0,20"/>
                         <TextBlock Text="Create Your Password" 
-                                   FontSize="26" 
+                                   FontSize="22" 
                                    FontFamily="Segoe UI Light"
                                    Foreground="#FF2C5F5F" 
                                    FontWeight="Light"
                                    HorizontalAlignment="Center"
-                                   Margin="0,0,0,20" />
+                                   Margin="0,0,0,15" />
                         
                         <TextBlock Text="Set up a secure password to protect your authorization settings." 
-                                   FontSize="16" 
+                                   FontSize="14" 
                                    FontFamily="Segoe UI"
                                    Foreground="#FF666666" 
                                    HorizontalAlignment="Center"
                                    TextWrapping="Wrap"
                                    TextAlignment="Center"
-                                   MaxWidth="600"
-                                   Margin="0,0,0,40" />
+                                   MaxWidth="500"
+                                   Margin="0,0,0,25" />
                         
                         <!-- Password Input Form -->
-                        <Border CornerRadius="15" Background="#FFF8FEFE" Padding="30,25" MaxWidth="500">
+                        <Border CornerRadius="15" Background="#FFF8FEFE" Padding="25,20" MaxWidth="500">
                             <Border.Effect>
                                 <DropShadowEffect Color="#FF008080" Opacity="0.15" ShadowDepth="3" BlurRadius="10"/>
                             </Border.Effect>
@@ -746,8 +756,23 @@
                                                               TextBlock.Foreground="White"/>
                                         </Border>
                                         <ControlTemplate.Triggers>
-                                            <Trigger Property="IsMouseOver" Value="True">
-                                                <Trigger.EnterActions>
+                                            <Trigger Property="IsEnabled" Value="False">
+                                                <Setter TargetName="border" Property="Background">
+                                                    <Setter.Value>
+                                                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                                            <GradientStop Color="#FFCCCCCC" Offset="0"/>
+                                                            <GradientStop Color="#FF999999" Offset="1"/>
+                                                        </LinearGradientBrush>
+                                                    </Setter.Value>
+                                                </Setter>
+                                                <Setter TargetName="border" Property="Effect" Value="{x:Null}"/>
+                                                <Setter Property="Foreground" Value="#FF666666"/>
+                                            </Trigger>
+                                            <MultiTrigger>
+                                                <MultiTrigger.Conditions>
+                                                    <Condition Property="IsEnabled" Value="True"/>
+                                                </MultiTrigger.Conditions>
+                                                <MultiTrigger.EnterActions>
                                                     <BeginStoryboard>
                                                         <Storyboard>
                                                             <ColorAnimation Storyboard.TargetName="border" 
@@ -758,8 +783,8 @@
                                                                             To="#FF339999" Duration="0:0:0.2"/>
                                                         </Storyboard>
                                                     </BeginStoryboard>
-                                                </Trigger.EnterActions>
-                                                <Trigger.ExitActions>
+                                                </MultiTrigger.EnterActions>
+                                                <MultiTrigger.ExitActions>
                                                     <BeginStoryboard>
                                                         <Storyboard>
                                                             <ColorAnimation Storyboard.TargetName="border" 
@@ -770,15 +795,19 @@
                                                                             To="#FF4DB8B8" Duration="0:0:0.2"/>
                                                         </Storyboard>
                                                     </BeginStoryboard>
-                                                </Trigger.ExitActions>
-                                            </Trigger>
-                                            <Trigger Property="IsPressed" Value="True">
+                                                </MultiTrigger.ExitActions>
+                                            </MultiTrigger>
+                                            <MultiTrigger>
+                                                <MultiTrigger.Conditions>
+                                                    <Condition Property="IsPressed" Value="True"/>
+                                                    <Condition Property="IsEnabled" Value="True"/>
+                                                </MultiTrigger.Conditions>
                                                 <Setter TargetName="border" Property="RenderTransform">
                                                     <Setter.Value>
                                                         <ScaleTransform ScaleX="0.98" ScaleY="0.98"/>
                                                     </Setter.Value>
                                                 </Setter>
-                                            </Trigger>
+                                            </MultiTrigger>
                                         </ControlTemplate.Triggers>
                                     </ControlTemplate>
                                 </Setter.Value>

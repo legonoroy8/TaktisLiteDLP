@@ -159,9 +159,8 @@ namespace TaktisLiteDLP
                     // Setup completed successfully
                     MarkSetupCompleted();
                     
-                    // Show main window
-                    var mainWindow = new MainWindow();
-                    mainWindow.Show();
+                    // SetupWindow will handle MainWindow creation
+                    // Do NOT create MainWindow here to avoid duplicates
                 }
                 else
                 {

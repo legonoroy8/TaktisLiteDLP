@@ -1299,6 +1299,30 @@ namespace TaktisLiteDLP
             }
         }
         
+        /// <summary>
+        /// Handle Enter key press in password boxes to automatically submit the form
+        /// </summary>
+        private void PasswordBox_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Enter)
+            {
+                var passwordBox = sender as PasswordBox;
+                if (passwordBox == null) return;
+                
+                // Handle based on which password box triggered the event
+                if (passwordBox == NewPasswordBox || passwordBox == ConfirmPasswordBox)
+                {
+                    SetPassword_Click(null, null);
+                }
+                else if (passwordBox == CurrentPasswordBox || 
+                         passwordBox == ChangeNewPasswordBox || 
+                         passwordBox == ChangeConfirmPasswordBox)
+                {
+                    ChangePassword_Click(null, null);
+                }
+            }
+        }
+        
         #endregion
     }
 }
