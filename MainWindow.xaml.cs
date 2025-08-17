@@ -98,6 +98,10 @@ namespace TaktisLiteDLP
                 bool masterEnabled = _settingsManager.MasterSwitchEnabled;
                 _masterToggleEnabled = masterEnabled; // Sync internal state
                 
+                // Automatically restore last selected vault if available
+                RestoreLastSelectedVault();
+                
+                // Update protection status after vault restoration
                 UpdateProtectionStatus(masterEnabled && !string.IsNullOrEmpty(_selectedVaultPath));
                 
                 // Update toggle UI to match settings state
@@ -127,6 +131,82 @@ namespace TaktisLiteDLP
         }
 
         /// <summary>
+        /// Restores the last selected vault path from settings if available
+        /// Called during initialization to automatically resume monitoring
+        /// </summary>
+        private void RestoreLastSelectedVault()
+        {
+            try
+            {
+                string? lastVaultPath = _settingsManager.LastSelectedVaultPath;
+                _logger?.LogEvent($"[VAULT_RESTORE] Starting vault restoration. LastSelectedVaultPath from settings: '{lastVaultPath}'", "MainWindow");
+                _logger?.LogEvent($"[VAULT_RESTORE] Master switch enabled: {_masterToggleEnabled}", "MainWindow");
+                
+                if (!string.IsNullOrEmpty(lastVaultPath) && Directory.Exists(lastVaultPath))
+                {
+                    _logger?.LogEvent($"[VAULT_RESTORE] Vault path is valid and directory exists. Restoring: {lastVaultPath}", "MainWindow");
+                    
+                    // Set the vault path
+                    _selectedVaultPath = lastVaultPath;
+                    _logger?.LogEvent($"[VAULT_RESTORE] _selectedVaultPath set to: {_selectedVaultPath}", "MainWindow");
+                    
+                    // Only start monitoring if master switch is enabled
+                    if (_masterToggleEnabled)
+                    {
+                        _logger?.LogEvent($"[VAULT_RESTORE] Master switch is enabled - starting monitoring components", "MainWindow");
+                        
+                        // Update UI to show vault is protected
+                        UpdateProtectionStatus(true);
+                        _logger?.LogEvent($"[VAULT_RESTORE] Protection status updated to true", "MainWindow");
+                        
+                        // Start all monitoring components
+                        _logger?.LogEvent($"[VAULT_RESTORE] Starting VaultWatcher for: {_selectedVaultPath}", "MainWindow");
+                        StartVaultWatcher(_selectedVaultPath);
+                        StartPhase2Monitoring(_selectedVaultPath);
+                        
+                        // Start file deletion protection only if not already configured for this vault
+                        bool needsVaultConfiguration = !_vaultConfigurationCompleted || 
+                                                      !string.Equals(_lastConfiguredVaultPath, _selectedVaultPath, StringComparison.OrdinalIgnoreCase);
+                        
+                        if (needsVaultConfiguration)
+                        {
+                            _ = Task.Run(async () => await StartFileDeletionProtectionAsync(_selectedVaultPath));
+                        }
+                        else
+                        {
+                            // Start deletion protection without progress dialog if already configured
+                            _deleteDetector = new FileSystemDeleteDetector(_selectedVaultPath, _logger);
+                            _deleteDetector.FileDeleteAttempted += OnFileDeleteAttempted;
+                            _deleteDetector.BackupCreated += OnBackupCreated;
+                            _deleteDetector.BackupRestored += OnBackupRestored;
+                            _ = Task.Run(async () => await _deleteDetector.StartProtectionAsync(null));
+                        }
+                        
+                        _logger?.LogEvent($"Vault monitoring automatically resumed for: {lastVaultPath}", "MainWindow");
+                    }
+                    else
+                    {
+                        // Vault path is set but monitoring is disabled due to master switch
+                        UpdateProtectionStatus(false);
+                        _logger?.LogEvent($"Vault path restored but monitoring disabled (master switch off): {lastVaultPath}", "MainWindow");
+                    }
+                }
+                else if (!string.IsNullOrEmpty(lastVaultPath))
+                {
+                    // Last vault path exists in settings but directory is no longer accessible
+                    _logger?.LogEvent($"Last selected vault path no longer exists: {lastVaultPath}", "MainWindow", LogLevel.Warning);
+                    
+                    // Clear the invalid path from settings
+                    _settingsManager.LastSelectedVaultPath = null;
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error restoring last selected vault: {ex.Message}", "MainWindow", LogLevel.Error);
+            }
+        }
+
+        /// <summary>
         /// Event handler for Select Vault button click
         /// Opens a folder browser dialog to let user select vault directory
         /// </summary>
@@ -152,6 +232,15 @@ namespace TaktisLiteDLP
                 
                 // Store the selected path
                 _selectedVaultPath = newVaultPath;
+                
+                // Save the vault path to settings for persistence across application restarts
+                _logger?.LogEvent($"[VAULT_SAVE] About to save vault path to settings: '{newVaultPath}'", "MainWindow");
+                _logger?.LogEvent($"[VAULT_SAVE] Current DefaultVaultPath before save: '{_settingsManager.CurrentSettings.DefaultVaultPath}'", "MainWindow");
+                
+                _settingsManager.LastSelectedVaultPath = newVaultPath;
+                
+                _logger?.LogEvent($"[VAULT_SAVE] Vault path saved to settings: '{newVaultPath}'", "MainWindow");
+                _logger?.LogEvent($"[VAULT_SAVE] Current DefaultVaultPath after save: '{_settingsManager.CurrentSettings.DefaultVaultPath}'", "MainWindow");
                 
                 // Update UI to show vault is now protected
                 UpdateProtectionStatus(true);

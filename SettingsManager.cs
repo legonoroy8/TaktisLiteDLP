@@ -137,6 +137,45 @@ namespace TaktisLiteDLP
             }
         }
         
+        /// <summary>
+        /// Gets or sets the last selected vault path (remembers user's choice)
+        /// </summary>
+        public string LastSelectedVaultPath
+        {
+            get
+            {
+                lock (_lockObject)
+                {
+                    return _currentSettings.DefaultVaultPath ?? string.Empty;
+                }
+            }
+            set
+            {
+                lock (_lockObject)
+                {
+                    if (_currentSettings.DefaultVaultPath != value)
+                    {
+                        var oldValue = _currentSettings.DefaultVaultPath;
+                        _currentSettings.DefaultVaultPath = value ?? string.Empty;
+                        
+                        _logger?.LogEvent($"Last selected vault path updated: {value}", "SettingsManager");
+                        
+                        // Notify listeners of the change
+                        SettingsChanged?.Invoke(this, new SettingsChangedEventArgs
+                        {
+                            SettingName = "LastSelectedVaultPath",
+                            OldValue = oldValue,
+                            NewValue = value,
+                            RequiresRestart = false
+                        });
+                        
+                        // Auto-save this setting
+                        SaveSettings();
+                    }
+                }
+            }
+        }
+        
         #endregion
         
         #region Public Methods - Settings Management
@@ -542,7 +581,14 @@ namespace TaktisLiteDLP
                 if (File.Exists(SettingsFilePath))
                 {
                     string json = File.ReadAllText(SettingsFilePath);
-                    var loadedSettings = JsonSerializer.Deserialize<TaktisSettings>(json);
+                    
+                    // Use same JSON options as SaveSettings to ensure proper deserialization
+                    var options = new JsonSerializerOptions
+                    {
+                        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+                    };
+                    
+                    var loadedSettings = JsonSerializer.Deserialize<TaktisSettings>(json, options);
                     
                     if (loadedSettings != null)
                     {
@@ -552,6 +598,7 @@ namespace TaktisLiteDLP
                         }
                         
                         _logger?.LogEvent("Settings loaded successfully from disk", "SettingsManager");
+                        _logger?.LogEvent($"Loaded DefaultVaultPath: '{loadedSettings.DefaultVaultPath}'", "SettingsManager");
                     }
                 }
                 else
