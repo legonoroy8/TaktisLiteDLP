@@ -111,7 +111,7 @@ namespace TaktisLiteDLP
             // Show success message to user
             MessageBox.Show(
                 "Upload authorized successfully!\n\n" +
-                "Please redo your upload attempt. The next upload attempt from this browser will be allowed.",
+                "You may now retry your upload attempt. Uploads from this browser will be allowed for the next 20 seconds.",
                 "Upload Authorization Granted",
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);

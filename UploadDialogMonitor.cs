@@ -51,6 +51,21 @@ namespace TaktisLiteDLP
         [DllImport("user32.dll")]
         private static extern int GetClassName(IntPtr hWnd, System.Text.StringBuilder lpClassName, int nMaxCount);
         
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex);
+        
+        [DllImport("user32.dll")]
+        private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+        
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RECT
+        {
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
+        }
+        
         // WinEvent constants
         private const uint EVENT_OBJECT_CREATE = 0x8000;
         private const uint EVENT_OBJECT_SHOW = 0x8002;
@@ -68,6 +83,10 @@ namespace TaktisLiteDLP
         
         // GetWindow flags
         private const uint GW_OWNER = 4;
+        
+        // GetWindowLongPtr constants
+        private const int GWL_EXSTYLE = -20;
+        private const long WS_EX_DLGMODALFRAME = 0x00000001L;
         
         // Object/Child constants for filtering
         private const int OBJID_WINDOW = unchecked((int)0xFFFFFFFC); // -4
@@ -90,8 +109,9 @@ namespace TaktisLiteDLP
         private IntPtr _winEventHookCreate;
         private WinEventDelegate _winEventDelegate;
         private readonly HashSet<string> _browserProcessNames;
-        private volatile int _authorizedUploadCounter = 0;
-        private readonly object _counterLock = new object();
+        private DateTime _authorizationExpiresAt = DateTime.MinValue;
+        private readonly object _authorizationLock = new object();
+        private readonly TimeSpan _authorizationDuration = TimeSpan.FromSeconds(20);
         private volatile bool _disposed = false;
         private readonly Dispatcher _uiDispatcher;
         
@@ -255,31 +275,37 @@ namespace TaktisLiteDLP
         #region Public Methods
         
         /// <summary>
-        /// Authorizes the next upload attempt from any browser.
-        /// Sets _authorizedUploadCounter to 1, allowing one file dialog to proceed.
-        /// After one dialog is processed, the counter will be decremented back to 0.
+        /// Authorizes upload attempts for the next 20 seconds.
+        /// During this time window, file upload dialogs will be allowed to proceed normally.
         /// </summary>
         public void AuthorizeNextUpload()
         {
-            lock (_counterLock)
+            lock (_authorizationLock)
             {
-                _authorizedUploadCounter = 1;
-                _logger($"Next upload attempt authorized - counter set to: {_authorizedUploadCounter}", nameof(UploadDialogMonitor), LogLevel.Info);
+                _authorizationExpiresAt = DateTime.Now.Add(_authorizationDuration);
+                _logger($"Upload authorized until {_authorizationExpiresAt:HH:mm:ss} (for {_authorizationDuration.TotalSeconds} seconds)", nameof(UploadDialogMonitor), LogLevel.Info);
             }
         }
         
         /// <summary>
-        /// Checks if an upload is currently authorized.
-        /// Returns true if _authorizedUploadCounter > 0, meaning an upload was authorized
-        /// but hasn't been used yet. Default value is 0 (no authorization).
+        /// Checks if uploads are currently authorized.
+        /// Returns true if we are still within the authorization time window.
         /// </summary>
         /// <returns>True if upload is authorized, false otherwise</returns>
         public bool IsUploadAuthorized()
         {
-            lock (_counterLock)
+            lock (_authorizationLock)
             {
-                bool isAuthorized = _authorizedUploadCounter > 0;
-                _logger($"Upload authorization check - counter: {_authorizedUploadCounter}, authorized: {isAuthorized}", nameof(UploadDialogMonitor), LogLevel.Info);
+                bool isAuthorized = DateTime.Now < _authorizationExpiresAt;
+                if (isAuthorized)
+                {
+                    var remainingTime = _authorizationExpiresAt - DateTime.Now;
+                    _logger($"Upload authorized - remaining time: {remainingTime.TotalSeconds:F1} seconds", nameof(UploadDialogMonitor), LogLevel.Info);
+                }
+                else
+                {
+                    _logger("Upload not authorized - authorization window has expired", nameof(UploadDialogMonitor), LogLevel.Info);
+                }
                 return isAuthorized;
             }
         }
@@ -541,17 +567,8 @@ namespace TaktisLiteDLP
                 {
                     _logger($"File dialog confirmed from browser: {processName}", nameof(UploadDialogMonitor), LogLevel.Info);
                     
-                    // Check if upload is authorized
-                    bool isAuthorized = false;
-                    lock (_counterLock)
-                    {
-                        isAuthorized = _authorizedUploadCounter > 0;
-                        if (isAuthorized)
-                        {
-                            _authorizedUploadCounter--;
-                            _logger($"Upload authorized - remaining authorizations: {_authorizedUploadCounter}", nameof(UploadDialogMonitor), LogLevel.Info);
-                        }
-                    }
+                    // Check if upload is authorized using timer-based approach
+                    bool isAuthorized = IsUploadAuthorized();
                     
                     if (isAuthorized)
                     {
@@ -577,59 +594,88 @@ namespace TaktisLiteDLP
         }
 
         /// <summary>
-        /// Improved file dialog detection with retry logic for timing issues.
-        /// Uses structural patterns rather than hardcoded values to identify file dialogs.
-        /// Retries multiple times to handle timing issues where dialogs may not be fully initialized.
+        /// Three-tier file dialog detection system for improved accuracy
+        /// Tier 1: Quick Win32 checks and disqualifiers
+        /// Tier 2: UIAutomation pattern analysis  
+        /// Tier 3: Windows dialog style verification
         /// </summary>
         private bool IsFileDialogImprovedWithRetry(IntPtr hwnd, int attempts = 3, int delayMs = 120)
         {
+            uint processId;
+            GetWindowThreadProcessId(hwnd, out processId);
+            
             for (int i = 0; i < attempts; i++)
             {
                 try
                 {
+                    // TIER 1: Quick disqualifiers and cheap checks
                     var element = AutomationElement.FromHandle(hwnd);
-                    if (element == null) 
+                    if (element == null)
                     {
-                        if (i < attempts - 1) 
-                        {
-                            Thread.Sleep(delayMs);
-                            continue;
-                        }
+                        if (i < attempts - 1) { Thread.Sleep(delayMs); continue; }
                         return false;
                     }
 
                     if (element.Current.ControlType != ControlType.Window)
                     {
-                        if (i < attempts - 1) 
-                        {
-                            Thread.Sleep(delayMs);
-                            continue;
-                        }
+                        if (i < attempts - 1) { Thread.Sleep(delayMs); continue; }
                         return false;
                     }
 
-                    // Do NOT hard-fail solely on IsOffscreen — treat as a hint.
-                    bool off = element.Current.IsOffscreen;
-
-                    var wp = element.GetCurrentPattern(WindowPattern.Pattern) as WindowPattern;
-                    bool modalHint = wp?.Current.IsModal == true; // hint only, don't gate
-
-                    bool hasEdit = HasFileNameEdit(element);
-                    bool hasBtn = HasOpenButton(element);
-                    bool hasList = HasFileList(element);
-
-                    int score = (hasEdit ? 1 : 0) + (hasBtn ? 1 : 0) + (hasList ? 1 : 0);
-
-                    _logger($"File dialog check (attempt {i + 1}/{attempts}) - Off: {off}, Modal: {modalHint}, Edit: {hasEdit}, Btn: {hasBtn}, List: {hasList}, Score: {score}", 
-                           nameof(UploadDialogMonitor), LogLevel.Info);
-
-                    // If it's offscreen, require a stronger pattern (e.g., all 3); if visible, 2-of-3 is fine.
-                    bool isFileDialog = (!off && score >= 2) || (off && score >= 3);
-                    
-                    if (isFileDialog)
+                    // Quick check: Is this likely a browser top window?
+                    if (IsLikelyBrowserTop(element))
                     {
-                        _logger($"File dialog confirmed on attempt {i + 1}", nameof(UploadDialogMonitor), LogLevel.Info);
+                        _logger($"Window identified as browser top window - skipping", nameof(UploadDialogMonitor), LogLevel.Info);
+                        return false;
+                    }
+
+                    // TIER 2: UIAutomation pattern analysis for Common Item Dialog
+                    int uiaScore = AnalyzeFileDialogPatterns(element);
+                    _logger($"UIAutomation pattern score: {uiaScore}/10 (attempt {i + 1}/{attempts})", nameof(UploadDialogMonitor), LogLevel.Info);
+
+                    // TIER 3: Windows dialog style verification
+                    int dialogScore = VerifyDialogCharacteristics(hwnd, processId);
+                    _logger($"Dialog characteristics score: {dialogScore}/5 (attempt {i + 1}/{attempts})", nameof(UploadDialogMonitor), LogLevel.Info);
+
+                    // Combined scoring with weighted tiers
+                    int totalScore = (uiaScore * 2) + (dialogScore * 3); // Dialog characteristics weighted higher
+                    int maxScore = (10 * 2) + (5 * 3); // 35 total
+                    
+                    _logger($"Total weighted score: {totalScore}/{maxScore} (attempt {i + 1}/{attempts})", nameof(UploadDialogMonitor), LogLevel.Info);
+
+                    // Confidence thresholds:
+                    // High confidence: 80%+ (28/35)
+                    // Medium confidence: 60%+ (21/35) 
+                    // Minimum threshold: 50%+ (18/35)
+                    
+                    if (totalScore >= 28) // High confidence
+                    {
+                        _logger($"HIGH confidence file dialog detected (score: {totalScore}/{maxScore})", nameof(UploadDialogMonitor), LogLevel.Info);
                         return true;
+                    }
+                    else if (totalScore >= 21) // Medium confidence - additional verification
+                    {
+                        // For medium confidence, require modal behavior
+                        try
+                        {
+                            var wp = element.GetCurrentPattern(WindowPattern.Pattern) as WindowPattern;
+                            if (wp?.Current.IsModal == true)
+                            {
+                                _logger($"MEDIUM confidence file dialog detected with modal verification (score: {totalScore}/{maxScore})", nameof(UploadDialogMonitor), LogLevel.Info);
+                                return true;
+                            }
+                        }
+                        catch { }
+                    }
+                    else if (totalScore >= 18) // Minimum threshold
+                    {
+                        _logger($"LOW confidence potential dialog (score: {totalScore}/{maxScore}) - need more evidence", nameof(UploadDialogMonitor), LogLevel.Info);
+                        // Continue to next attempt for more evidence
+                    }
+                    else
+                    {
+                        _logger($"Score too low for file dialog (score: {totalScore}/{maxScore})", nameof(UploadDialogMonitor), LogLevel.Info);
+                        return false; // Don't bother retrying if score is very low
                     }
                     
                     // If not the last attempt, wait before retrying
@@ -641,29 +687,317 @@ namespace TaktisLiteDLP
                 catch (ElementNotAvailableException ex)
                 {
                     _logger($"UIAutomation element not available during file dialog check (attempt {i + 1}/{attempts}): {ex.Message}", nameof(UploadDialogMonitor), LogLevel.Info);
-                    
-                    // If not the last attempt, wait before retrying
-                    if (i < attempts - 1)
-                    {
-                        Thread.Sleep(delayMs);
-                        continue;
-                    }
+                    if (i < attempts - 1) { Thread.Sleep(delayMs); continue; }
                     return false;
                 }
                 catch (Exception ex)
                 {
                     _logger($"Error in file dialog detection (attempt {i + 1}/{attempts}): {ex.Message}", nameof(UploadDialogMonitor), LogLevel.Error);
-                    
-                    // If not the last attempt, wait before retrying
-                    if (i < attempts - 1)
-                    {
-                        Thread.Sleep(delayMs);
-                        continue;
-                    }
+                    if (i < attempts - 1) { Thread.Sleep(delayMs); continue; }
                     return false;
                 }
             }
             
+            return false;
+        }
+
+        /// <summary>
+        /// TIER 1: Check if window is likely a browser top window (quick disqualifier)
+        /// </summary>
+        private bool IsLikelyBrowserTop(AutomationElement window)
+        {
+            try
+            {
+                // Check FrameworkId - Chrome main windows typically have "Chrome" framework
+                var frameworkId = window.Current.FrameworkId;
+                if (string.Equals(frameworkId, "Chrome", StringComparison.OrdinalIgnoreCase))
+                {
+                    _logger($"Window has Chrome FrameworkId - likely browser top", nameof(UploadDialogMonitor), LogLevel.Info);
+                    return true;
+                }
+
+                // Check window size - very large windows are likely main browser windows
+                var rect = window.Current.BoundingRectangle;
+                var area = rect.Width * rect.Height;
+                
+                // Get screen dimensions
+                var screenWidth = System.Windows.SystemParameters.PrimaryScreenWidth;
+                var screenHeight = System.Windows.SystemParameters.PrimaryScreenHeight;
+                var screenArea = screenWidth * screenHeight;
+                
+                // Heuristic: > 70% of primary screen is likely main window
+                if (area > 0.7 * screenArea)
+                {
+                    _logger($"Window area ({area:F0}) > 70% of screen area ({screenArea:F0}) - likely browser top", nameof(UploadDialogMonitor), LogLevel.Info);
+                    return true;
+                }
+                
+                _logger($"Window area: {area:F0}, Framework: {frameworkId} - not identified as browser top", nameof(UploadDialogMonitor), LogLevel.Info);
+            }
+            catch (Exception ex)
+            {
+                _logger($"Error checking browser top characteristics: {ex.Message}", nameof(UploadDialogMonitor), LogLevel.Warning);
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// TIER 2: Analyze UIAutomation patterns specific to Windows Common Item Dialog
+        /// Returns score 0-10 based on file dialog characteristics
+        /// </summary>
+        private int AnalyzeFileDialogPatterns(AutomationElement element)
+        {
+            int score = 0;
+            
+            try
+            {
+                // Check FrameworkId - native dialogs should be Win32
+                var frameworkId = element.Current.FrameworkId;
+                if (string.Equals(frameworkId, "Win32", StringComparison.OrdinalIgnoreCase))
+                {
+                    score += 2; // Strong indicator
+                    _logger($"Win32 FrameworkId detected (+2 points)", nameof(UploadDialogMonitor), LogLevel.Info);
+                }
+                
+                // Check for ComboBox with ExpandCollapsePattern ("Files of type")
+                if (HasFileTypeComboBox(element))
+                {
+                    score += 2;
+                    _logger($"File type ComboBox detected (+2 points)", nameof(UploadDialogMonitor), LogLevel.Info);
+                }
+                
+                // Check for Tree with ExpandCollapsePattern (navigation pane)
+                if (HasNavigationTree(element))
+                {
+                    score += 1;
+                    _logger($"Navigation tree detected (+1 point)", nameof(UploadDialogMonitor), LogLevel.Info);
+                }
+                
+                // Check for List/Grid with SelectionPattern (items view)
+                if (HasItemsView(element))
+                {
+                    score += 1;
+                    _logger($"Items view detected (+1 point)", nameof(UploadDialogMonitor), LogLevel.Info);
+                }
+                
+                // Check for Button with AutomationId == "1" (default Open button)
+                if (HasDefaultOpenButton(element))
+                {
+                    score += 2;
+                    _logger($"Default Open button (ID=1) detected (+2 points)", nameof(UploadDialogMonitor), LogLevel.Info);
+                }
+                
+                // Check for file name edit field
+                if (HasFileNameEdit(element))
+                {
+                    score += 1;
+                    _logger($"File name edit field detected (+1 point)", nameof(UploadDialogMonitor), LogLevel.Info);
+                }
+                
+                // Check modal behavior
+                try
+                {
+                    var wp = element.GetCurrentPattern(WindowPattern.Pattern) as WindowPattern;
+                    if (wp?.Current.IsModal == true)
+                    {
+                        score += 1;
+                        _logger($"Modal window pattern detected (+1 point)", nameof(UploadDialogMonitor), LogLevel.Info);
+                    }
+                }
+                catch { }
+                
+                _logger($"UIAutomation pattern analysis complete: {score}/10 points", nameof(UploadDialogMonitor), LogLevel.Info);
+            }
+            catch (Exception ex)
+            {
+                _logger($"Error in UIAutomation pattern analysis: {ex.Message}", nameof(UploadDialogMonitor), LogLevel.Warning);
+            }
+            
+            return score;
+        }
+
+        /// <summary>
+        /// TIER 3: Verify dialog characteristics at Windows level
+        /// Returns score 0-5 based on dialog properties
+        /// </summary>
+        private int VerifyDialogCharacteristics(IntPtr hwnd, uint processId)
+        {
+            int score = 0;
+            
+            try
+            {
+                // Check if window has dialog modal frame style
+                if (HasDlgModalFrame(hwnd))
+                {
+                    score += 2;
+                    _logger($"Dialog modal frame style detected (+2 points)", nameof(UploadDialogMonitor), LogLevel.Info);
+                }
+                
+                // Check if window is owned by another window in same process
+                if (IsOwnedWindow(hwnd, processId))
+                {
+                    score += 2;
+                    _logger($"Owned window relationship detected (+2 points)", nameof(UploadDialogMonitor), LogLevel.Info);
+                }
+                
+                // Check window size - dialogs are typically smaller
+                if (IsTypicalDialogSize(hwnd))
+                {
+                    score += 1;
+                    _logger($"Typical dialog size detected (+1 point)", nameof(UploadDialogMonitor), LogLevel.Info);
+                }
+                
+                _logger($"Dialog characteristics verification complete: {score}/5 points", nameof(UploadDialogMonitor), LogLevel.Info);
+            }
+            catch (Exception ex)
+            {
+                _logger($"Error in dialog characteristics verification: {ex.Message}", nameof(UploadDialogMonitor), LogLevel.Warning);
+            }
+            
+            return score;
+        }
+
+        /// <summary>
+        /// Check for Windows dialog modal frame style
+        /// </summary>
+        private bool HasDlgModalFrame(IntPtr hwnd)
+        {
+            try
+            {
+                var exStyle = (long)GetWindowLongPtr(hwnd, GWL_EXSTYLE);
+                return (exStyle & WS_EX_DLGMODALFRAME) != 0;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Check if window is owned by another window in the same process
+        /// </summary>
+        private bool IsOwnedWindow(IntPtr hwnd, uint processId)
+        {
+            try
+            {
+                var owner = GetWindow(hwnd, GW_OWNER);
+                if (owner == IntPtr.Zero) return false;
+                
+                GetWindowThreadProcessId(owner, out uint ownerPid);
+                return ownerPid == processId;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Check if window size is typical for a file dialog
+        /// </summary>
+        private bool IsTypicalDialogSize(IntPtr hwnd)
+        {
+            try
+            {
+                if (GetWindowRect(hwnd, out RECT rect))
+                {
+                    int width = rect.Right - rect.Left;
+                    int height = rect.Bottom - rect.Top;
+                    
+                    // Typical file dialogs are 600-1200px wide, 400-800px tall
+                    return (width >= 400 && width <= 1400 && height >= 300 && height <= 900);
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        /// <summary>
+        /// Check for ComboBox with ExpandCollapsePattern (file type selector)
+        /// </summary>
+        private bool HasFileTypeComboBox(AutomationElement element)
+        {
+            try
+            {
+                var comboCondition = new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ComboBox);
+                var combos = element.FindAll(TreeScope.Descendants, comboCondition);
+                
+                foreach (AutomationElement combo in combos)
+                {
+                    if (combo.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out _))
+                    {
+                        return true;
+                    }
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        /// <summary>
+        /// Check for Tree with ExpandCollapsePattern (navigation pane)
+        /// </summary>
+        private bool HasNavigationTree(AutomationElement element)
+        {
+            try
+            {
+                var treeCondition = new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Tree);
+                var trees = element.FindAll(TreeScope.Descendants, treeCondition);
+                
+                foreach (AutomationElement tree in trees)
+                {
+                    if (tree.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out _))
+                    {
+                        return true;
+                    }
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        /// <summary>
+        /// Check for List/Grid with SelectionPattern (items view)
+        /// </summary>
+        private bool HasItemsView(AutomationElement element)
+        {
+            try
+            {
+                var listCondition = new OrCondition(
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.List),
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.DataGrid)
+                );
+                
+                var lists = element.FindAll(TreeScope.Descendants, listCondition);
+                foreach (AutomationElement list in lists)
+                {
+                    if (list.TryGetCurrentPattern(SelectionPattern.Pattern, out _) ||
+                        list.TryGetCurrentPattern(GridPattern.Pattern, out _))
+                    {
+                        return true;
+                    }
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        /// <summary>
+        /// Check for Button with AutomationId == "1" (default Open button)
+        /// </summary>
+        private bool HasDefaultOpenButton(AutomationElement element)
+        {
+            try
+            {
+                var buttonCondition = new AndCondition(
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
+                    new PropertyCondition(AutomationElement.AutomationIdProperty, "1")
+                );
+                
+                var button = element.FindFirst(TreeScope.Descendants, buttonCondition);
+                return button != null;
+            }
+            catch { }
             return false;
         }
 
