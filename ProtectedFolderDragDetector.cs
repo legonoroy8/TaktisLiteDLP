@@ -23,7 +23,7 @@ namespace TaktisLiteDLP
         private const int WM_LBUTTONDOWN = 0x0201;
         private const int WM_LBUTTONUP = 0x0202;
         private const int WM_MOUSEMOVE = 0x0200;
-        private const int HoldMillis = 1000; // 1 second hold threshold
+        private const int HoldMillis = 500; // Hold threshold in milliseconds
         private const uint INPUT_KEYBOARD = 1;
         private const uint KEYEVENTF_KEYUP = 0x0002;
         private const ushort VK_ESCAPE = 0x1B;
