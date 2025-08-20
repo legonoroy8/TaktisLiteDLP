@@ -76,6 +76,9 @@ namespace TaktisLiteDLP
         
         // Requirement 4: List of pending unauthorized file copies awaiting user decision
         private readonly HashSet<string> _pendingAuthorizedFileCopy = new HashSet<string>();
+        
+        // Upload dialog monitoring (Phase 3: File Upload Prevention)
+        private UploadDialogMonitor? _uploadDialogMonitor;
 
         /// <summary>
         /// Constructor - initializes the main window
@@ -738,6 +741,9 @@ namespace TaktisLiteDLP
                 // Initialize file access monitoring (heuristic approach for safety)
                 StartFileAccessInterceptor(vaultPath);
                 
+                // Phase 3: Initialize file upload prevention monitoring
+                StartUploadDialogMonitor();
+                
                 _logger?.LogEvent("Phase 2 monitoring started successfully", "MainWindow");
             }
             catch (Exception ex)
@@ -842,6 +848,54 @@ namespace TaktisLiteDLP
         }
         
         /// <summary>
+        /// Start file upload prevention monitoring
+        /// Phase 3: Prevents unauthorized file uploads via browser native file picker dialogs
+        /// </summary>
+        private void StartUploadDialogMonitor()
+        {
+            try
+            {
+                // Create logger function for upload dialog monitor
+                Action<string, string, LogLevel> logger = (message, source, level) =>
+                {
+                    _logger?.LogEvent(message, source, level);
+                };
+                
+                _uploadDialogMonitor = new UploadDialogMonitor(logger, this.Dispatcher);
+                _uploadDialogMonitor.StartMonitoring();
+                
+                _logger?.LogEvent("Upload dialog monitoring started successfully", "MainWindow");
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error starting upload dialog monitor: {ex.Message}", "MainWindow", LogLevel.Error);
+                // Don't throw - this is an optional feature
+            }
+        }
+        
+        /// <summary>
+        /// Stop upload dialog monitoring safely
+        /// </summary>
+        private void StopUploadDialogMonitor()
+        {
+            try
+            {
+                if (_uploadDialogMonitor != null)
+                {
+                    _uploadDialogMonitor.StopMonitoring();
+                    _uploadDialogMonitor.Dispose();
+                    _uploadDialogMonitor = null;
+                    
+                    _logger?.LogEvent("Upload dialog monitoring stopped", "MainWindow");
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error stopping upload dialog monitor: {ex.Message}", "MainWindow", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
         /// Stop all Phase 2 monitoring and clean up resources
         /// Following cleanup guidelines for safe shutdown
         /// </summary>
@@ -852,6 +906,9 @@ namespace TaktisLiteDLP
             
             // Stop file access monitoring
             StopFileAccessInterceptor();
+            
+            // Stop upload dialog monitoring
+            StopUploadDialogMonitor();
             
             _logger?.LogEvent("Phase 2 monitoring stopped", "MainWindow");
         }
