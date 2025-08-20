@@ -79,6 +79,9 @@ namespace TaktisLiteDLP
         
         // Upload dialog monitoring (Phase 3: File Upload Prevention)
         private UploadDialogMonitor? _uploadDialogMonitor;
+        
+        // Drag and drop detection (Phase 3: Drag Operation Prevention)
+        private ProtectedFolderDragDetector? _dragDetector;
 
         /// <summary>
         /// Constructor - initializes the main window
@@ -744,6 +747,9 @@ namespace TaktisLiteDLP
                 // Phase 3: Initialize file upload prevention monitoring
                 StartUploadDialogMonitor();
                 
+                // Phase 3: Initialize drag and drop detection monitoring
+                StartDragDetector();
+                
                 _logger?.LogEvent("Phase 2 monitoring started successfully", "MainWindow");
             }
             catch (Exception ex)
@@ -874,6 +880,24 @@ namespace TaktisLiteDLP
         }
         
         /// <summary>
+        /// Start drag and drop detection monitoring
+        /// Phase 3: Prevents unauthorized drag operations from protected folders
+        /// </summary>
+        private void StartDragDetector()
+        {
+            try
+            {
+                _dragDetector = new ProtectedFolderDragDetector(this);
+                _logger?.LogEvent("Drag and drop detection started successfully", "MainWindow");
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error starting drag detector: {ex.Message}", "MainWindow", LogLevel.Error);
+                // Don't throw - this is an optional feature
+            }
+        }
+        
+        /// <summary>
         /// Stop upload dialog monitoring safely
         /// </summary>
         private void StopUploadDialogMonitor()
@@ -896,6 +920,27 @@ namespace TaktisLiteDLP
         }
         
         /// <summary>
+        /// Stop drag and drop detection monitoring safely
+        /// </summary>
+        private void StopDragDetector()
+        {
+            try
+            {
+                if (_dragDetector != null)
+                {
+                    _dragDetector.Dispose();
+                    _dragDetector = null;
+                    
+                    _logger?.LogEvent("Drag and drop detection stopped", "MainWindow");
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error stopping drag detector: {ex.Message}", "MainWindow", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
         /// Stop all Phase 2 monitoring and clean up resources
         /// Following cleanup guidelines for safe shutdown
         /// </summary>
@@ -909,6 +954,9 @@ namespace TaktisLiteDLP
             
             // Stop upload dialog monitoring
             StopUploadDialogMonitor();
+            
+            // Stop drag and drop detection monitoring
+            StopDragDetector();
             
             _logger?.LogEvent("Phase 2 monitoring stopped", "MainWindow");
         }
