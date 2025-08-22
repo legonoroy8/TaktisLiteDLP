@@ -675,7 +675,7 @@ namespace TaktisLiteDLP
         private void ProcessTextBox_GotFocus(object sender, RoutedEventArgs e)
         {
             var textBox = sender as TextBox;
-            if (textBox?.Text == "Add process name...")
+            if (textBox?.Text == "Add process name..." || textBox?.Text == "Add screenshot tool name...")
             {
                 textBox.Text = "";
                 textBox.Foreground = new SolidColorBrush(Colors.Black);
@@ -687,7 +687,11 @@ namespace TaktisLiteDLP
             var textBox = sender as TextBox;
             if (string.IsNullOrWhiteSpace(textBox?.Text))
             {
-                textBox.Text = "Add process name...";
+                // Set appropriate placeholder text based on textbox name
+                string placeholderText = textBox?.Name == "ScreenshotProcessBlacklistTextBox" 
+                    ? "Add screenshot tool name..." 
+                    : "Add process name...";
+                textBox.Text = placeholderText;
                 textBox.Foreground = new SolidColorBrush(Color.FromRgb(0x99, 0x99, 0x99));
             }
         }
@@ -734,6 +738,20 @@ namespace TaktisLiteDLP
         
         #endregion
         
+        #region Screenshot Process Blacklist Management
+        
+        private void AddScreenshotProcessBlacklist_Click(object sender, RoutedEventArgs e)
+        {
+            AddProcessToList(ScreenshotProcessBlacklistTextBox, "ScreenshotToolsBlacklist", ScreenshotProcessBlacklistPanel);
+        }
+        
+        private void ScanScreenshotProcessBlacklist_Click(object sender, RoutedEventArgs e)
+        {
+            ShowProgramSelectionDialog("ScreenshotToolsBlacklist", ScreenshotProcessBlacklistPanel);
+        }
+        
+        #endregion
+        
         #region Process Management Helper Methods
         
         /// <summary>
@@ -743,7 +761,7 @@ namespace TaktisLiteDLP
         {
             var processName = textBox.Text.Trim();
             
-            if (string.IsNullOrEmpty(processName) || processName == "Add process name...")
+            if (string.IsNullOrEmpty(processName) || processName == "Add process name..." || processName == "Add screenshot tool name...")
             {
                 MessageBox.Show("Please enter a valid process name.", "Invalid Input", 
                               MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -757,6 +775,7 @@ namespace TaktisLiteDLP
                 "FileProcessesBlacklist" => currentSettings.FileProcessesBlacklist,
                 "FileHandlersMonitoringList" => currentSettings.FileHandlersMonitoringList,
                 "ClipboardVaultProcessesBlacklist" => currentSettings.ClipboardVaultProcessesBlacklist,
+                "ScreenshotToolsBlacklist" => currentSettings.ScreenshotToolsBlacklist,
                 _ => new List<string>()
             };
             
@@ -807,6 +826,7 @@ namespace TaktisLiteDLP
                         "FileProcessesBlacklist" => currentSettings.FileProcessesBlacklist,
                         "FileHandlersMonitoringList" => currentSettings.FileHandlersMonitoringList,
                         "ClipboardVaultProcessesBlacklist" => currentSettings.ClipboardVaultProcessesBlacklist,
+                        "ScreenshotToolsBlacklist" => currentSettings.ScreenshotToolsBlacklist,
                         _ => new List<string>()
                     };
                     
@@ -867,6 +887,9 @@ namespace TaktisLiteDLP
                     break;
                 case "ClipboardVaultProcessesBlacklist":
                     settings.ClipboardVaultProcessesBlacklist = new List<string>(newList);
+                    break;
+                case "ScreenshotToolsBlacklist":
+                    settings.ScreenshotToolsBlacklist = new List<string>(newList);
                     break;
             }
         }
@@ -937,6 +960,7 @@ namespace TaktisLiteDLP
                             "FileProcessesBlacklist" => currentSettings.FileProcessesBlacklist,
                             "FileHandlersMonitoringList" => currentSettings.FileHandlersMonitoringList,
                             "ClipboardVaultProcessesBlacklist" => currentSettings.ClipboardVaultProcessesBlacklist,
+                            "ScreenshotToolsBlacklist" => currentSettings.ScreenshotToolsBlacklist,
                             _ => new List<string>()
                         };
                         
@@ -965,6 +989,7 @@ namespace TaktisLiteDLP
                 "FileProcessesBlacklist" => "File Processes (blacklist)",
                 "FileHandlersMonitoringList" => "File Processes (monitoring list)",
                 "ClipboardVaultProcessesBlacklist" => "Clipboard Vault Processes (blacklist)",
+                "ScreenshotToolsBlacklist" => "Screenshot Tools (blacklist)",
                 _ => "Process List"
             };
         }
@@ -981,6 +1006,7 @@ namespace TaktisLiteDLP
                 RefreshProcessList("FileProcessesBlacklist", FileProcessBlacklistPanel, settings.FileProcessesBlacklist);
                 RefreshProcessList("FileHandlersMonitoringList", FileHandlerMonitoringPanel, settings.FileHandlersMonitoringList);
                 RefreshProcessList("ClipboardVaultProcessesBlacklist", ClipboardProcessBlacklistPanel, settings.ClipboardVaultProcessesBlacklist);
+                RefreshProcessList("ScreenshotToolsBlacklist", ScreenshotProcessBlacklistPanel, settings.ScreenshotToolsBlacklist);
             }
             catch (Exception ex)
             {

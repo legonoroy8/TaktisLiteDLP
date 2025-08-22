@@ -23,6 +23,14 @@ namespace Taktis_Lite_DLP
         // Constants for clipboard monitoring
         private const int WM_CLIPBOARDUPDATE = 0x031D;
         
+        // Constants for keyboard hook - Print Screen prevention
+        private const int WH_KEYBOARD_LL = 13;
+        private const int WM_KEYDOWN = 0x0100;
+        private const int WM_SYSKEYDOWN = 0x0104;
+        private const int VK_SNAPSHOT = 0x2C; // Print Screen key
+        private const int VK_MENU = 0x12; // Alt key
+        private const int VK_SHIFT = 0x10; // Shift key
+        
         // Windows API functions for clipboard monitoring
         [DllImport("user32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
@@ -48,8 +56,38 @@ namespace Taktis_Lite_DLP
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool CloseHandle(IntPtr hObject);
 
+        // Windows API functions for keyboard hook
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern IntPtr SetWindowsHookEx(int idHook, LowLevelKeyboardProc lpfn, IntPtr hMod, uint dwThreadId);
+        
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool UnhookWindowsHookEx(IntPtr hhk);
+        
+        [DllImport("user32.dll")]
+        private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+        
+        [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+        private static extern IntPtr GetModuleHandle(string lpModuleName);
+        
+        [DllImport("user32.dll")]
+        private static extern short GetKeyState(int nVirtKey);
+
         private const uint PROCESS_QUERY_INFORMATION = 0x0400;
         private const uint PROCESS_VM_READ = 0x0010;
+        
+        // Delegate for keyboard hook procedure
+        private delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
+        
+        // Structure for keyboard input
+        [StructLayout(LayoutKind.Sequential)]
+        private struct KBDLLHOOKSTRUCT
+        {
+            public uint vkCode;
+            public uint scanCode;
+            public uint flags;
+            public uint time;
+            public IntPtr dwExtraInfo;
+        }
         #endregion
 
         #region Private Fields
@@ -61,9 +99,15 @@ namespace Taktis_Lite_DLP
         private Logger _logger;
         private SettingsManager _settingsManager;
         private bool _disposed = false;
+        
+        // Keyboard hook fields for Print Screen prevention
+        private IntPtr _keyboardHook = IntPtr.Zero;
+        private LowLevelKeyboardProc _keyboardProc;
+        private bool _keyboardHookInstalled = false;
 
-        // Event for clipboard violations
+        // Events
         public event EventHandler<ClipboardViolationEventArgs>? ClipboardViolationDetected;
+        public event EventHandler<ScreenshotAttemptEventArgs>? ScreenshotAttemptDetected;
         #endregion
 
         #region Constructor and Initialization
@@ -78,6 +122,9 @@ namespace Taktis_Lite_DLP
             _logger = logger ?? throw new ArgumentNullException(nameof(logger));
             _settingsManager = settingsManager ?? SettingsManager.Instance;
             _authorizedProcesses = new HashSet<string>();
+            
+            // Initialize keyboard hook procedure (keep reference to prevent GC)
+            _keyboardProc = KeyboardHookCallback;
             
             InitializeWindowHandle();
         }
@@ -116,8 +163,8 @@ namespace Taktis_Lite_DLP
 
         #region Public Methods
         /// <summary>
-        /// Starts monitoring clipboard operations.
-        /// Registers this window to receive clipboard update notifications.
+        /// Starts monitoring clipboard operations and screenshot prevention.
+        /// Registers this window to receive clipboard update notifications and installs keyboard hook.
         /// </summary>
         public async Task StartMonitoringAsync()
         {
@@ -133,9 +180,12 @@ namespace Taktis_Lite_DLP
                     int error = Marshal.GetLastWin32Error();
                     throw new InvalidOperationException($"Failed to register clipboard listener. Error: {error}");
                 }
+                
+                // Install keyboard hook for Print Screen prevention
+                InstallKeyboardHook();
 
                 _isMonitoring = true;
-                _logger?.LogEvent("ClipboardWatcher monitoring started successfully", "ClipboardWatcher");
+                _logger?.LogEvent("ClipboardWatcher monitoring and screenshot prevention started successfully", "ClipboardWatcher");
             }
             catch (Exception ex)
             {
@@ -145,7 +195,7 @@ namespace Taktis_Lite_DLP
         }
 
         /// <summary>
-        /// Stops monitoring clipboard operations and unregisters the listener.
+        /// Stops monitoring clipboard operations, unregisters the listener, and removes keyboard hook.
         /// </summary>
         public async Task StopMonitoringAsync()
         {
@@ -155,8 +205,12 @@ namespace Taktis_Lite_DLP
             try
             {
                 RemoveClipboardFormatListener(_windowHandle);
+                
+                // Uninstall keyboard hook
+                UninstallKeyboardHook();
+                
                 _isMonitoring = false;
-                _logger?.LogEvent("ClipboardWatcher monitoring stopped", "ClipboardWatcher");
+                _logger?.LogEvent("ClipboardWatcher monitoring and screenshot prevention stopped", "ClipboardWatcher");
             }
             catch (Exception ex)
             {
@@ -683,6 +737,177 @@ namespace Taktis_Lite_DLP
             }
         }
         #endregion
+        
+        #region Private Methods - Keyboard Hook and Screenshot Prevention
+        
+        /// <summary>
+        /// Installs the low-level keyboard hook for Print Screen key detection.
+        /// </summary>
+        private void InstallKeyboardHook()
+        {
+            if (_keyboardHookInstalled || _disposed)
+                return;
+                
+            try
+            {
+                using (var curProcess = Process.GetCurrentProcess())
+                using (var curModule = curProcess.MainModule)
+                {
+                    var hMod = GetModuleHandle(curModule.ModuleName);
+                    _keyboardHook = SetWindowsHookEx(WH_KEYBOARD_LL, _keyboardProc, hMod, 0);
+                }
+                
+                if (_keyboardHook == IntPtr.Zero)
+                {
+                    int error = Marshal.GetLastWin32Error();
+                    _logger?.LogEvent($"Failed to install keyboard hook for Print Screen prevention. Error: {error}", "ClipboardWatcher", LogLevel.Warning);
+                }
+                else
+                {
+                    _keyboardHookInstalled = true;
+                    _logger?.LogEvent("Keyboard hook installed successfully for Print Screen prevention", "ClipboardWatcher");
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error installing keyboard hook: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Uninstalls the keyboard hook.
+        /// </summary>
+        private void UninstallKeyboardHook()
+        {
+            if (!_keyboardHookInstalled || _keyboardHook == IntPtr.Zero)
+                return;
+                
+            try
+            {
+                bool success = UnhookWindowsHookEx(_keyboardHook);
+                if (success)
+                {
+                    _logger?.LogEvent("Keyboard hook uninstalled successfully", "ClipboardWatcher");
+                }
+                else
+                {
+                    int error = Marshal.GetLastWin32Error();
+                    _logger?.LogEvent($"Failed to uninstall keyboard hook. Error: {error}", "ClipboardWatcher", LogLevel.Warning);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error uninstalling keyboard hook: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+            }
+            finally
+            {
+                _keyboardHook = IntPtr.Zero;
+                _keyboardHookInstalled = false;
+            }
+        }
+        
+        /// <summary>
+        /// Low-level keyboard hook callback procedure.
+        /// Intercepts Print Screen key combinations and blocks them.
+        /// </summary>
+        /// <param name="nCode">Hook code</param>
+        /// <param name="wParam">Message identifier</param>
+        /// <param name="lParam">Pointer to keyboard input structure</param>
+        /// <returns>Result of hook processing</returns>
+        private IntPtr KeyboardHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
+        {
+            if (nCode >= 0 && _isMonitoring && !_disposed)
+            {
+                try
+                {
+                    int msgType = wParam.ToInt32();
+                    
+                    // Only process key down events to prevent multiple triggers
+                    if (msgType == WM_KEYDOWN || msgType == WM_SYSKEYDOWN)
+                    {
+                        var keyInfo = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
+                        
+                        // Check if Print Screen key was pressed
+                        if (keyInfo.vkCode == VK_SNAPSHOT)
+                        {
+                            // Check if screenshots are temporarily authorized
+                            if (UnauthorizedScreenShotDialog.IsTemporarilyAuthorized())
+                            {
+                                // Allow the screenshot as it's temporarily authorized
+                                _logger?.LogEvent("Print screen allowed due to temporary authorization", "ClipboardWatcher");
+                                return CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
+                            }
+                            
+                            // Determine the type of Print Screen operation
+                            bool altPressed = (GetKeyState(VK_MENU) & 0x8000) != 0;
+                            bool shiftPressed = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+                            
+                            string operationType;
+                            if (altPressed)
+                                operationType = "Alt+Print Screen (Active Window Capture)";
+                            else if (shiftPressed)
+                                operationType = "Shift+Print Screen (Custom Region Capture)";
+                            else
+                                operationType = "Print Screen (Full Screen Capture)";
+                            
+                            // Log the screenshot attempt
+                            _logger?.LogEvent($"SCREENSHOT ATTEMPT DETECTED: {operationType}", "ClipboardWatcher", LogLevel.Warning);
+                            
+                            // Show authorization dialog on UI thread (async to avoid blocking hook)
+                            Task.Run(() =>
+                            {
+                                try
+                                {
+                                    System.Windows.Application.Current?.Dispatcher.BeginInvoke(new Action(() =>
+                                    {
+                                        try
+                                        {
+                                            var result = UnauthorizedScreenShotDialog.ShowScreenshotDialog(
+                                                operationType,
+                                                "Keyboard Shortcut",
+                                                System.Windows.Application.Current?.MainWindow);
+                                            
+                                            _logger?.LogEvent($"Print screen key - User decision: {result}", "ClipboardWatcher");
+                                        }
+                                        catch (Exception dialogEx)
+                                        {
+                                            _logger?.LogEvent($"Error showing screenshot dialog for print screen: {dialogEx.Message}", "ClipboardWatcher", LogLevel.Error);
+                                        }
+                                    }));
+                                }
+                                catch (Exception taskEx)
+                                {
+                                    _logger?.LogEvent($"Error scheduling screenshot dialog: {taskEx.Message}", "ClipboardWatcher", LogLevel.Error);
+                                }
+                            });
+                            
+                            // Fire screenshot attempt detected event
+                            ScreenshotAttemptDetected?.Invoke(this, new ScreenshotAttemptEventArgs
+                            {
+                                AttemptType = operationType,
+                                KeyPressed = "VK_SNAPSHOT",
+                                AltPressed = altPressed,
+                                ShiftPressed = shiftPressed,
+                                Timestamp = DateTime.Now,
+                                VaultPath = _vaultPath
+                            });
+                            
+                            // Block the key by returning 1 (do not pass to next hook)
+                            return (IntPtr)1;
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger?.LogEvent($"Error in keyboard hook callback: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+                }
+            }
+            
+            // Pass to next hook in chain
+            return CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
+        }
+        
+        #endregion
 
         #region IDisposable Implementation
         /// <summary>
@@ -710,6 +935,9 @@ namespace Taktis_Lite_DLP
                         Task.Run(async () => await StopMonitoringAsync()).Wait(1000);
                     }
 
+                    // Uninstall keyboard hook before disposing other resources
+                    UninstallKeyboardHook();
+                    
                     // Dispose managed resources
                     _hwndSource?.RemoveHook(WndProc);
                     _hwndSource?.Dispose();
@@ -746,5 +974,19 @@ namespace Taktis_Lite_DLP
         public string VaultPath { get; set; } = null!;
         public string? AccessedFilePath { get; set; }
         public string OperationType { get; set; } = "Copy Operation";
+    }
+    
+    /// <summary>
+    /// Event arguments for screenshot attempt events.
+    /// Contains information about blocked screenshot attempts via Print Screen key.
+    /// </summary>
+    public class ScreenshotAttemptEventArgs : EventArgs
+    {
+        public string AttemptType { get; set; } = null!;
+        public string KeyPressed { get; set; } = null!;
+        public bool AltPressed { get; set; }
+        public bool ShiftPressed { get; set; }
+        public DateTime Timestamp { get; set; }
+        public string VaultPath { get; set; } = null!;
     }
 }

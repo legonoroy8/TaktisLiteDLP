@@ -8,6 +8,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows;
 using TaktisLiteDLP;
 
 namespace Taktis_Lite_DLP
@@ -77,6 +78,7 @@ namespace Taktis_Lite_DLP
         private Timer _monitoringTimer = null!;
         private ConcurrentDictionary<uint, ProcessInfo> _trackedProcesses;
         private HashSet<string> _authorizedProcesses;
+        private ConcurrentDictionary<uint, ScreenshotProcessInfo> _flaggedScreenshotProcesses;
         private readonly object _lockObject = new object();
         private bool _disposed = false;
         
@@ -111,6 +113,7 @@ namespace Taktis_Lite_DLP
             
             _trackedProcesses = new ConcurrentDictionary<uint, ProcessInfo>();
             _authorizedProcesses = new HashSet<string>();
+            _flaggedScreenshotProcesses = new ConcurrentDictionary<uint, ScreenshotProcessInfo>();
 
             InitializeMonitoring();
         }
@@ -567,7 +570,8 @@ namespace Taktis_Lite_DLP
         }
 
         /// <summary>
-        /// Scans all running processes to identify those that might be accessing vault files.
+        /// Scans all running processes to identify those that might be accessing vault files
+        /// and detects screenshot tools for termination.
         /// This method uses heuristics since we can't directly hook file system calls safely.
         /// </summary>
         private async Task ScanForVaultAccessAsync()
@@ -576,6 +580,7 @@ namespace Taktis_Lite_DLP
             {
                 var processes = Process.GetProcesses();
                 var suspiciousActivities = new List<ProcessActivity>();
+                var screenshotProcesses = new List<Process>();
 
                 foreach (var process in processes)
                 {
@@ -583,6 +588,13 @@ namespace Taktis_Lite_DLP
                     {
                         if (process.HasExited)
                             continue;
+
+                        // Check for screenshot tools first and add to termination list
+                        if (IsScreenshotProcess(process))
+                        {
+                            screenshotProcesses.Add(process);
+                            continue; // Don't dispose yet, we need it for termination
+                        }
 
                         // Check if this process might be accessing vault files
                         var activity = await AnalyzeProcessActivityAsync(process).ConfigureAwait(false);
@@ -609,11 +621,18 @@ namespace Taktis_Lite_DLP
                     {
                         try
                         {
-                            process?.Dispose();
+                            // Only dispose if it's not a screenshot process (we need those for termination)
+                            if (!screenshotProcesses.Contains(process))
+                            {
+                                process?.Dispose();
+                            }
                         }
                         catch { }
                     }
                 }
+
+                // Handle screenshot processes with authorization dialog
+                await HandleScreenshotProcessesAsync(screenshotProcesses).ConfigureAwait(false);
 
                 // Process any suspicious activities found
                 await ProcessSuspiciousActivitiesAsync(suspiciousActivities).ConfigureAwait(false);
@@ -1116,6 +1135,280 @@ namespace Taktis_Lite_DLP
                     CloseHandle(processHandle);
             }
         }
+
+        /// <summary>
+        /// Detects if a process is a screenshot tool based on the blacklist from settings.
+        /// </summary>
+        /// <param name="process">Process to check</param>
+        /// <returns>True if the process is a screenshot tool that should be terminated</returns>
+        private bool IsScreenshotProcess(Process process)
+        {
+            try
+            {
+                if (process == null || process.HasExited)
+                    return false;
+
+                string processName = process.ProcessName.ToLowerInvariant();
+                string processPath = string.Empty;
+                
+                try
+                {
+                    processPath = process.MainModule?.FileName?.ToLowerInvariant() ?? string.Empty;
+                }
+                catch
+                {
+                    // If we can't get the path, just use the process name
+                }
+
+                // Get screenshot processes blacklist from settings
+                var screenshotBlacklist = _settingsManager?.CurrentSettings?.ScreenshotToolsBlacklist ?? new List<string>();
+
+                // Check if the process name or path matches any blacklisted screenshot tool
+                foreach (var blacklistedProcess in screenshotBlacklist)
+                {
+                    var blacklistedName = blacklistedProcess.ToLowerInvariant();
+                    
+                    // Check both process name and executable path
+                    if (processName.Contains(blacklistedName) || 
+                        (!string.IsNullOrEmpty(processPath) && processPath.Contains(blacklistedName)))
+                    {
+                        _logger?.LogEvent($"Screenshot process detected: {processName} ({processPath})", "FileAccessInterceptor", LogLevel.Warning);
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error checking if process is screenshot tool: {ex.Message}", "FileAccessInterceptor", LogLevel.Error);
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Handles detected screenshot processes using UnauthorizedScreenShotDialog
+        /// Prevents multiple dialogs for the same process using tracking mechanism
+        /// </summary>
+        /// <param name="screenshotProcesses">List of screenshot processes to handle</param>
+        private async Task HandleScreenshotProcessesAsync(List<Process> screenshotProcesses)
+        {
+            if (screenshotProcesses == null || screenshotProcesses.Count == 0)
+                return;
+
+            foreach (var process in screenshotProcesses)
+            {
+                try
+                {
+                    if (process == null || process.HasExited)
+                        continue;
+
+                    uint processId = (uint)process.Id;
+                    
+                    // Check if screenshots are temporarily authorized globally
+                    if (UnauthorizedScreenShotDialog.IsTemporarilyAuthorized())
+                    {
+                        _logger?.LogEvent($"Screenshot process allowed due to temporary authorization: {process.ProcessName}", "FileAccessInterceptor");
+                        continue;
+                    }
+
+                    // Check if this specific process is already being handled or has been decided upon
+                    if (_flaggedScreenshotProcesses.TryGetValue(processId, out var existingInfo))
+                    {
+                        // Update last seen time
+                        existingInfo.LastSeenTime = DateTime.Now;
+                        
+                        // If user already made a decision, respect it
+                        if (existingInfo.Status == ScreenshotProcessStatus.UserAuthorized)
+                        {
+                            _logger?.LogEvent($"Screenshot process {process.ProcessName} already authorized by user", "FileAccessInterceptor");
+                            continue;
+                        }
+                        else if (existingInfo.Status == ScreenshotProcessStatus.UserDenied)
+                        {
+                            // User already denied - terminate if still running
+                            _logger?.LogEvent($"Screenshot process {process.ProcessName} already denied by user - attempting termination", "FileAccessInterceptor");
+                            await TerminateProcessAsync(process, process.ProcessName, (int)processId, existingInfo.ProcessPath);
+                            continue;
+                        }
+                        else if (existingInfo.Status == ScreenshotProcessStatus.PendingUserDecision)
+                        {
+                            // Still pending - don't show another dialog
+                            _logger?.LogEvent($"Screenshot process {process.ProcessName} already pending user decision - skipping dialog", "FileAccessInterceptor");
+                            continue;
+                        }
+                    }
+
+                    string processName = process.ProcessName;
+                    string processPath = string.Empty;
+                    
+                    try
+                    {
+                        processPath = process.MainModule?.FileName ?? "Unknown";
+                    }
+                    catch
+                    {
+                        processPath = "Access Denied";
+                    }
+
+                    // First time seeing this process - add to tracking and mark as pending
+                    var screenshotInfo = new ScreenshotProcessInfo
+                    {
+                        ProcessId = processId,
+                        ProcessName = processName,
+                        ProcessPath = processPath,
+                        FirstDetectedTime = DateTime.Now,
+                        LastSeenTime = DateTime.Now,
+                        Status = ScreenshotProcessStatus.PendingUserDecision
+                    };
+                    
+                    _flaggedScreenshotProcesses.AddOrUpdate(processId, screenshotInfo, (key, existing) =>
+                    {
+                        existing.LastSeenTime = DateTime.Now;
+                        return existing;
+                    });
+
+                    _logger?.LogEvent($"Screenshot software detected (first time): {processName} ({processPath})", "FileAccessInterceptor", LogLevel.Warning);
+
+                    // Show authorization dialog on UI thread
+                    ScreenshotAuthorizationResult result = ScreenshotAuthorizationResult.Deny;
+                    
+                    await Application.Current?.Dispatcher.InvokeAsync(() =>
+                    {
+                        try
+                        {
+                            result = UnauthorizedScreenShotDialog.ShowScreenshotDialog(
+                                "Screenshot Software", 
+                                $"{processName} ({processPath})",
+                                _mainWindow);
+                        }
+                        catch (Exception ex)
+                        {
+                            _logger?.LogEvent($"Error showing screenshot dialog: {ex.Message}", "FileAccessInterceptor", LogLevel.Error);
+                            result = ScreenshotAuthorizationResult.Deny;
+                        }
+                    });
+
+                    // Update tracking based on user's decision
+                    if (_flaggedScreenshotProcesses.TryGetValue(processId, out var trackingInfo))
+                    {
+                        if (result == ScreenshotAuthorizationResult.TemporarilyAuthorized)
+                        {
+                            trackingInfo.Status = ScreenshotProcessStatus.UserAuthorized;
+                            trackingInfo.AuthorizedUntil = DateTime.Now.AddSeconds(30); // Match authorization duration
+                            _logger?.LogEvent($"Screenshot software {processName} - User decision: AUTHORIZED (30 seconds)", "FileAccessInterceptor");
+                        }
+                        else
+                        {
+                            trackingInfo.Status = ScreenshotProcessStatus.UserDenied;
+                            _logger?.LogEvent($"Screenshot software {processName} - User decision: DENIED - Terminating process", "FileAccessInterceptor");
+                            
+                            // Terminate the process as user denied access
+                            await TerminateProcessAsync(process, processName, (int)processId, processPath);
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger?.LogEvent($"Error handling screenshot process: {ex.Message}", "FileAccessInterceptor", LogLevel.Error);
+                }
+                finally
+                {
+                    // Always dispose of the process object
+                    try
+                    {
+                        process?.Dispose();
+                    }
+                    catch { }
+                }
+            }
+            
+            // Clean up expired entries from tracking
+            await CleanupExpiredScreenshotProcesses();
+        }
+        
+        /// <summary>
+        /// Cleans up expired screenshot process entries from tracking
+        /// </summary>
+        private async Task CleanupExpiredScreenshotProcesses()
+        {
+            try
+            {
+                var expiredProcesses = new List<uint>();
+                var now = DateTime.Now;
+                
+                // Find processes that haven't been seen for more than 2 minutes or have expired authorization
+                foreach (var kvp in _flaggedScreenshotProcesses)
+                {
+                    var processInfo = kvp.Value;
+                    
+                    // Remove if not seen for 2 minutes (process likely terminated)
+                    if (now - processInfo.LastSeenTime > TimeSpan.FromMinutes(2))
+                    {
+                        expiredProcesses.Add(kvp.Key);
+                        continue;
+                    }
+                    
+                    // Remove if authorization has expired
+                    if (processInfo.Status == ScreenshotProcessStatus.UserAuthorized &&
+                        processInfo.AuthorizedUntil.HasValue &&
+                        now > processInfo.AuthorizedUntil.Value)
+                    {
+                        expiredProcesses.Add(kvp.Key);
+                        continue;
+                    }
+                }
+                
+                // Remove expired processes from tracking
+                foreach (var processId in expiredProcesses)
+                {
+                    if (_flaggedScreenshotProcesses.TryRemove(processId, out var removedInfo))
+                    {
+                        _logger?.LogEvent($"Cleaned up expired screenshot process tracking: {removedInfo.ProcessName} (PID: {processId})", "FileAccessInterceptor");
+                    }
+                }
+                
+                if (expiredProcesses.Count > 0)
+                {
+                    _logger?.LogEvent($"Cleaned up {expiredProcesses.Count} expired screenshot process entries", "FileAccessInterceptor");
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error cleaning up expired screenshot processes: {ex.Message}", "FileAccessInterceptor", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Terminates a specific process
+        /// </summary>
+        private async Task TerminateProcessAsync(Process process, string processName, int processId, string processPath)
+        {
+            try
+            {
+                _logger?.LogEvent($"TERMINATING SCREENSHOT PROCESS: {processName} (PID: {processId}) - {processPath}", "FileAccessInterceptor", LogLevel.Warning);
+
+                // First try graceful termination
+                if (!process.CloseMainWindow())
+                {
+                    // If graceful close fails, wait a bit and then force kill
+                    await Task.Delay(1000);
+                    if (!process.HasExited)
+                    {
+                        process.Kill();
+                        _logger?.LogEvent($"Screenshot process forcibly terminated: {processName} (PID: {processId})", "FileAccessInterceptor", LogLevel.Warning);
+                    }
+                }
+                else
+                {
+                    _logger?.LogEvent($"Screenshot process gracefully closed: {processName} (PID: {processId})", "FileAccessInterceptor");
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Failed to terminate screenshot process {processName} (PID: {processId}): {ex.Message}", "FileAccessInterceptor", LogLevel.Error);
+            }
+        }
         #endregion
 
         #region IDisposable Implementation
@@ -1235,6 +1528,30 @@ namespace Taktis_Lite_DLP
         public long FileSize { get; set; }
         public DateTime LastModified { get; set; }
         public DateTime Timestamp { get; set; }
+    }
+
+    /// <summary>
+    /// Information about a flagged screenshot process to prevent multiple dialogs
+    /// </summary>
+    internal class ScreenshotProcessInfo
+    {
+        public uint ProcessId { get; set; }
+        public string ProcessName { get; set; } = null!;
+        public string ProcessPath { get; set; } = null!;
+        public DateTime FirstDetectedTime { get; set; }
+        public DateTime LastSeenTime { get; set; }
+        public ScreenshotProcessStatus Status { get; set; }
+        public DateTime? AuthorizedUntil { get; set; }
+    }
+
+    /// <summary>
+    /// Status of a screenshot process in the tracking system
+    /// </summary>
+    internal enum ScreenshotProcessStatus
+    {
+        PendingUserDecision,
+        UserAuthorized,
+        UserDenied
     }
     #endregion
 }

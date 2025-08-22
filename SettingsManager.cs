@@ -867,6 +867,34 @@ namespace TaktisLiteDLP
             "thunderbird", "outlook", "mailbird", "postbox", "emclient"
         };
         
+        // Screenshot Tools Blacklist - processes that should be blocked for screenshot prevention
+        public List<string> ScreenshotToolsBlacklist { get; set; } = new()
+        {
+            // Windows Built-in Screenshot Tools
+            "snippingtool", "screenclippinghost", "screensketch", "clipchamp",
+            "gamebar", "gamebarfullscreenprojection", "gamepanel", "gamingoverlay",
+            
+            // Popular Third-party Screenshot Tools
+            "lightshot", "app_lightshot", "lightshot5",
+            "greenshot", "greenshot-editor",
+            "snagit32", "snagit64", "snagiteditor", "snagitcapture",
+            "sharex", "screentogif",
+            "puush", "gyazo", "gyazostudio",
+            "picpick", "picpick_exe",
+            "faststone", "fscapture",
+            "screenshot", "screencapture", "screengrab", "capture",
+            "hypersnap", "hypersnapshot",
+            "snipping", "clipboardmaster",
+            "fireshot", "nimbus", "awesome_screenshot",
+            "flameshot", "ksnip", "spectacle",
+            "monosnap", "droplr", "cloudapp",
+            "jing", "camtasia", "techsmith",
+            "screenpresso", "screenshot_captor",
+            "irfanview", "paintnet", "paint", "mspaint",  // Image editors that can capture
+            "obs", "obs32", "obs64", "streamlabs",  // Streaming software with capture
+            "bandicam", "camstudio", "fraps"  // Screen recording with capture capability
+        };
+        
         // Notifications
         public bool ShowNotifications { get; set; } = true;
         public bool SilentMode { get; set; } = false;
@@ -907,6 +935,7 @@ namespace TaktisLiteDLP
                 FileProcessesBlacklist = new List<string>(this.FileProcessesBlacklist),
                 FileHandlersMonitoringList = new List<string>(this.FileHandlersMonitoringList),
                 ClipboardVaultProcessesBlacklist = new List<string>(this.ClipboardVaultProcessesBlacklist),
+                ScreenshotToolsBlacklist = new List<string>(this.ScreenshotToolsBlacklist),
                 ShowNotifications = this.ShowNotifications,
                 SilentMode = this.SilentMode,
                 TemporaryClipboardAuthorizationDurationMinutes = this.TemporaryClipboardAuthorizationDurationMinutes,

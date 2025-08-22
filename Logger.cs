@@ -21,7 +21,15 @@ namespace TaktisLiteDLP
         /// <summary>
         /// Constructor - initializes logging system with safe defaults
         /// </summary>
-        public Logger()
+        public Logger() : this(null)
+        {
+        }
+        
+        /// <summary>
+        /// Constructor - initializes logging system with custom log file name
+        /// </summary>
+        /// <param name="customLogFileName">Custom log file name (without path)</param>
+        public Logger(string customLogFileName)
         {
             try
             {
@@ -38,8 +46,17 @@ namespace TaktisLiteDLP
                     Directory.CreateDirectory(_logDirectory);
                 }
                 
-                // Create daily log file with timestamp
-                var logFileName = $"TaktisLiteDLP_{DateTime.Now:yyyy-MM-dd}.log";
+                // Create log file with custom name or default to daily log with timestamp
+                string logFileName;
+                if (string.IsNullOrEmpty(customLogFileName))
+                {
+                    logFileName = $"TaktisLiteDLP_{DateTime.Now:yyyy-MM-dd}.log";
+                }
+                else
+                {
+                    logFileName = customLogFileName;
+                }
+                
                 _logFilePath = Path.Combine(_logDirectory, logFileName);
                 
                 // Initialize semaphore for thread-safe logging (max 1 concurrent write)
@@ -52,7 +69,18 @@ namespace TaktisLiteDLP
             {
                 // Fallback to temp directory if AppData fails
                 _logDirectory = Path.GetTempPath();
-                _logFilePath = Path.Combine(_logDirectory, $"TaktisLiteDLP_Fallback_{DateTime.Now:yyyy-MM-dd}.log");
+                
+                string logFileName;
+                if (string.IsNullOrEmpty(customLogFileName))
+                {
+                    logFileName = $"TaktisLiteDLP_Fallback_{DateTime.Now:yyyy-MM-dd}.log";
+                }
+                else
+                {
+                    logFileName = $"TaktisLiteDLP_Fallback_{customLogFileName}";
+                }
+                
+                _logFilePath = Path.Combine(_logDirectory, logFileName);
                 _logSemaphore = new SemaphoreSlim(1, 1);
                 
                 LogEventInternal($"Logger fallback initialization: {ex.Message}", "Logger", LogLevel.Warning);
