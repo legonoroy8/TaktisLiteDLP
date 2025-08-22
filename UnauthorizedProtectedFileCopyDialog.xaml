@@ -2,8 +2,8 @@
 <Window x:Class="TaktisLiteDLP.UnauthorizedProtectedFileCopyDialog"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Unauthorized Protected File Copy Detected"
-        Height="380" Width="680"
+        Title="Protected File Copy Authorization Required"
+        Height="520" Width="690"
         WindowStartupLocation="CenterOwner"
         ResizeMode="NoResize"
         Background="Transparent"
@@ -59,8 +59,8 @@
             <Setter Property="Background">
                 <Setter.Value>
                     <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                        <GradientStop Color="#FF16A085" Offset="0"/>
-                        <GradientStop Color="#FF138D75" Offset="1"/>
+                        <GradientStop Color="#FF27AE60" Offset="0"/>
+                        <GradientStop Color="#FF1E8E4F" Offset="1"/>
                     </LinearGradientBrush>
                 </Setter.Value>
             </Setter>
@@ -75,7 +75,7 @@
                                 CornerRadius="18" Padding="20,10">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                             <Border.Effect>
-                                <DropShadowEffect Color="#FF16A085" Opacity="0.3" ShadowDepth="2" BlurRadius="6"/>
+                                <DropShadowEffect Color="#FF27AE60" Opacity="0.3" ShadowDepth="2" BlurRadius="6"/>
                             </Border.Effect>
                         </Border>
                         <ControlTemplate.Triggers>
@@ -83,8 +83,8 @@
                                 <Setter TargetName="border" Property="Background">
                                     <Setter.Value>
                                         <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                            <GradientStop Color="#FF1ABC9C" Offset="0"/>
-                                            <GradientStop Color="#FF16A085" Offset="1"/>
+                                            <GradientStop Color="#FF2ECC71" Offset="0"/>
+                                            <GradientStop Color="#FF27AE60" Offset="1"/>
                                         </LinearGradientBrush>
                                     </Setter.Value>
                                 </Setter>
@@ -100,7 +100,7 @@
     <Border CornerRadius="15" Padding="0" BorderThickness="2">
         <Border.BorderBrush>
             <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                <GradientStop Color="#FFFF6B35" Offset="0"/>
+                <GradientStop Color="#FFE74C3C" Offset="0"/>
                 <GradientStop Color="#FFF39C12" Offset="1"/>
             </LinearGradientBrush>
         </Border.BorderBrush>
@@ -114,6 +114,7 @@
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="80"/>    <!-- Header -->
+                <RowDefinition Height="50"/>    <!-- Bulk Operations Warning -->
                 <RowDefinition Height="*"/>     <!-- Content -->
                 <RowDefinition Height="70"/>    <!-- Buttons -->
             </Grid.RowDefinitions>
@@ -122,19 +123,19 @@
             <Border Grid.Row="0" CornerRadius="15,15,0,0">
                 <Border.Background>
                     <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-                        <GradientStop Color="#FFFFF0E8" Offset="0"/>
-                        <GradientStop Color="#FFFFE8D4" Offset="1"/>
+                        <GradientStop Color="#FFFFF0F0" Offset="0"/>
+                        <GradientStop Color="#FFFFE8E8" Offset="1"/>
                     </LinearGradientBrush>
                 </Border.Background>
                 <Grid>
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="25,0,0,0">
-                        <Border Width="40" Height="40" Background="#FFFF6B35" CornerRadius="20" Margin="0,0,15,0">
-                            <TextBlock Text="🛡️" FontSize="24" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="White" FontWeight="Bold"/>
+                        <Border Width="40" Height="40" Background="#FFE74C3C" CornerRadius="20" Margin="0,0,15,0">
+                            <TextBlock Text="📋" FontSize="24" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="White" FontWeight="Bold"/>
                         </Border>
                         <StackPanel>
-                            <TextBlock Text="UNAUTHORIZED PROTECTED FILE COPY DETECTED" 
+                            <TextBlock Text="PROTECTED FILE COPY AUTHORIZATION REQUIRED" 
                                        FontSize="16" FontWeight="Bold" 
-                                       Foreground="#FFD35400"/>
+                                       Foreground="#FFD63031"/>
                             <TextBlock Text="A copy of a protected file was found outside the vault" 
                                        FontSize="12" 
                                        Foreground="#FF7F8C8D" 
@@ -144,65 +145,78 @@
                 </Grid>
             </Border>
             
+            <!-- Bulk Operations Warning -->
+            <Border Grid.Row="1" Background="#FFFFF4E6" BorderBrush="#FFFFA726" BorderThickness="1" Margin="15,8,15,0" CornerRadius="5">
+                <StackPanel Orientation="Horizontal" Margin="10,8">
+                    <TextBlock Text="💡" FontSize="14" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                    <TextBlock FontSize="11" VerticalAlignment="Center" Foreground="#FFE65100" FontWeight="SemiBold" TextWrapping="Wrap">
+                        <Run Text="For bulk/multiple file operations: "/>
+                        <Run Text="Turn OFF TaktisLiteDLP protection" Foreground="#FFD84315" FontWeight="Bold"/>
+                        <Run Text=" → do your operation → "/>
+                        <Run Text="Turn protection back ON" Foreground="#FFD84315" FontWeight="Bold"/>
+                    </TextBlock>
+                </StackPanel>
+            </Border>
+            
             <!-- Content -->
-            <Border Grid.Row="1" Margin="25,20,25,15">
-                <Grid>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="10"/>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="10"/>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="15"/>
-                        <RowDefinition Height="*"/>
-                    </Grid.RowDefinitions>
-                    
-                    <!-- File Path -->
-                    <StackPanel Grid.Row="0">
-                        <TextBlock Text="Unauthorized File:" FontWeight="SemiBold" FontSize="14" Foreground="#FF2C3E50" Margin="0,0,0,5"/>
-                        <Border Background="#FFF8F9FA" CornerRadius="5" Padding="10,8" BorderBrush="#FFBDC3C7" BorderThickness="1" MinHeight="35">
-                            <TextBlock Name="FilePathText" Text="Loading file path..." FontFamily="Consolas" FontSize="12" 
-                                      Foreground="#FF34495E" TextWrapping="Wrap" VerticalAlignment="Center"/>
-                        </Border>
-                    </StackPanel>
-                    
-                    <!-- File Info -->
-                    <StackPanel Grid.Row="2" Orientation="Horizontal">
-                        <TextBlock Text="File Size: " FontWeight="SemiBold" Foreground="#FF34495E"/>
-                        <TextBlock Name="FileSizeText" Text="Loading..." Foreground="#FF7F8C8D"/>
-                        <TextBlock Text="  •  Modified: " FontWeight="SemiBold" Foreground="#FF34495E" Margin="20,0,0,0"/>
-                        <TextBlock Name="FileModifiedText" Text="Loading..." Foreground="#FF7F8C8D"/>
-                    </StackPanel>
-                    
-                    <!-- Warning Message -->
-                    <Border Grid.Row="4" Background="#FFFEF9E7" CornerRadius="8" Padding="15,12" BorderBrush="#FFF39C12" BorderThickness="1">
+            <StackPanel Grid.Row="2" Margin="25,20,25,10">
+                <!-- File Information -->
+                <Border Background="#FFF8F9FA" CornerRadius="8" Padding="15" Margin="0,0,0,15">
+                    <StackPanel>
+                        <TextBlock Text="File Copy Details:" FontWeight="SemiBold" Margin="0,0,0,10" Foreground="#FF2C5F5F"/>
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="⚠️" FontSize="16" VerticalAlignment="Top" Margin="0,2,12,0"/>
-                            <TextBlock Grid.Column="1" FontSize="13" Foreground="#FF8E44AD" TextWrapping="Wrap" LineHeight="18">
-                                <Run Text="Protected file copy detected outside vault."/>
-                                <LineBreak/>
-                                <Run Text="Choose: " FontWeight="SemiBold"/>
-                                <Run Text="DELETE " FontWeight="Bold" Foreground="#FFE74C3C"/>
-                                <Run Text="unauthorized copy or "/>
-                                <Run Text="IGNORE " FontWeight="Bold" Foreground="#FF16A085"/>
-                                <Run Text="to authorize this location."/>
-                            </TextBlock>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+                            
+                            <TextBlock Grid.Row="0" Grid.Column="0" Text="File Path:" FontWeight="SemiBold" Margin="0,0,10,5"/>
+                            <TextBlock Grid.Row="0" Grid.Column="1" Name="FilePathText" Text="[File Path]" Margin="0,0,0,5" TextWrapping="Wrap"/>
+                            
+                            <TextBlock Grid.Row="1" Grid.Column="0" Text="File Size:" FontWeight="SemiBold" Margin="0,0,10,5"/>
+                            <TextBlock Grid.Row="1" Grid.Column="1" Name="FileSizeText" Text="[File Size]" Margin="0,0,0,5"/>
+                            
+                            <TextBlock Grid.Row="2" Grid.Column="0" Text="Modified:" FontWeight="SemiBold" Margin="0,0,10,5"/>
+                            <TextBlock Grid.Row="2" Grid.Column="1" Name="FileModifiedText" Text="[Modified Date]" Margin="0,0,0,5"/>
+                            
+                            <TextBlock Grid.Row="3" Grid.Column="0" Text="Status:" FontWeight="SemiBold" Margin="0,0,10,0"/>
+                            <TextBlock Grid.Row="3" Grid.Column="1" Text="Unauthorized copy outside vault" Foreground="#FFE74C3C" FontWeight="SemiBold"/>
                         </Grid>
-                    </Border>
-                </Grid>
-            </Border>
+                    </StackPanel>
+                </Border>
+                
+                <!-- Authorization Options -->
+                <Border Background="#FFECF0F1" CornerRadius="8" Padding="15">
+                    <StackPanel>
+                        <TextBlock Text="Choose Action:" FontWeight="SemiBold" Margin="0,0,0,10" Foreground="#FF2C5F5F"/>
+                        <TextBlock TextWrapping="Wrap" FontSize="11" Foreground="#FF7F8C8D" Margin="0,0,0,10">
+                            • <Bold>Delete:</Bold> Remove the unauthorized file copy for security<LineBreak/>
+                            • <Bold>Ignore:</Bold> Authorize this file location and allow the copy to remain
+                        </TextBlock>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
             
-            <!-- Action Buttons -->
-            <Border Grid.Row="2" Background="#FFF8F9FA" CornerRadius="0,0,15,15" BorderBrush="#FFECF0F1" BorderThickness="0,1,0,0">
+            <!-- Buttons -->
+            <Border Grid.Row="3" CornerRadius="0,0,15,15">
+                <Border.Background>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                        <GradientStop Color="#FFF8F9FA" Offset="0"/>
+                        <GradientStop Color="#FFECF0F1" Offset="1"/>
+                    </LinearGradientBrush>
+                </Border.Background>
+                
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
-                    <Button Name="DeleteButton" Content="🗑️ Delete File" Style="{StaticResource DeleteButtonStyle}" 
-                            Click="DeleteButton_Click" Width="140" Height="40" Margin="0,0,15,0"/>
-                    <Button Name="IgnoreButton" Content="✅ Ignore (Authorize)" Style="{StaticResource IgnoreButtonStyle}" 
-                            Click="IgnoreButton_Click" Width="160" Height="40"/>
+                    <Button Name="DeleteButton" Content="Delete" Width="120" Height="35" 
+                            Style="{StaticResource DeleteButtonStyle}" Margin="0,0,15,0" Click="DeleteButton_Click"/>
+                    <Button Name="IgnoreButton" Content="Ignore" Width="120" Height="35" 
+                            Style="{StaticResource IgnoreButtonStyle}" Click="IgnoreButton_Click"/>
                 </StackPanel>
             </Border>
         </Grid>
