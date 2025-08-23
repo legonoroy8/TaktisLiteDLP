@@ -289,6 +289,112 @@ namespace TaktisLiteDLP
         }
         
         /// <summary>
+        /// Clear all log files with 30-day retention enforcement
+        /// Used by Settings window for log clearing functionality
+        /// </summary>
+        /// <returns>True if clearing successful</returns>
+        public async Task<bool> ClearAllLogs()
+        {
+            try
+            {
+                await _logSemaphore.WaitAsync(TimeSpan.FromSeconds(10));
+                
+                try
+                {
+                    int deletedFiles = 0;
+                    int errors = 0;
+                    
+                    // Log the clear operation before clearing
+                    LogEvent("User initiated log clearing operation", "Logger", LogLevel.Warning);
+                    
+                    // Get all log files in the log directory
+                    if (Directory.Exists(_logDirectory))
+                    {
+                        var logFiles = Directory.GetFiles(_logDirectory, "*.log", SearchOption.TopDirectoryOnly);
+                        
+                        foreach (var logFile in logFiles)
+                        {
+                            try
+                            {
+                                File.Delete(logFile);
+                                deletedFiles++;
+                            }
+                            catch (Exception ex)
+                            {
+                                errors++;
+                                // Can't log to same file being deleted, so just count errors
+                            }
+                        }
+                    }
+                    
+                    // Enforce 30-day log file retention policy
+                    await EnforceLogRetentionPolicy();
+                    
+                    // Start fresh with new log entry
+                    LogEventInternal($"Log clearing completed: {deletedFiles} files deleted, {errors} errors", "Logger", LogLevel.Warning);
+                    
+                    return errors == 0;
+                }
+                finally
+                {
+                    _logSemaphore.Release();
+                }
+            }
+            catch (Exception ex)
+            {
+                LogEvent($"Log clearing failed: {ex.Message}", "Logger", LogLevel.Error);
+                return false;
+            }
+        }
+        
+        /// <summary>
+        /// Enforce 30-day log file retention policy by deleting files older than 30 days
+        /// Called automatically and can be called manually for cleanup
+        /// </summary>
+        /// <returns>Task representing the cleanup operation</returns>
+        private async Task EnforceLogRetentionPolicy()
+        {
+            try
+            {
+                if (!Directory.Exists(_logDirectory)) return;
+                
+                var retentionCutoff = DateTime.Now.AddDays(-30);
+                var logFiles = Directory.GetFiles(_logDirectory, "*.log", SearchOption.TopDirectoryOnly);
+                
+                int deletedOldFiles = 0;
+                
+                foreach (var logFile in logFiles)
+                {
+                    try
+                    {
+                        var fileInfo = new FileInfo(logFile);
+                        
+                        // Delete files older than 30 days
+                        if (fileInfo.CreationTime < retentionCutoff && fileInfo.LastWriteTime < retentionCutoff)
+                        {
+                            File.Delete(logFile);
+                            deletedOldFiles++;
+                        }
+                    }
+                    catch
+                    {
+                        // Continue with other files if one fails
+                        continue;
+                    }
+                }
+                
+                if (deletedOldFiles > 0)
+                {
+                    LogEventInternal($"Log retention policy enforced: {deletedOldFiles} old log files deleted (>30 days)", "Logger", LogLevel.Info);
+                }
+            }
+            catch (Exception ex)
+            {
+                LogEventInternal($"Log retention policy enforcement failed: {ex.Message}", "Logger", LogLevel.Warning);
+            }
+        }
+        
+        /// <summary>
         /// Clean disposal following cleanup guidelines
         /// Ensures proper resource cleanup and final log entry
         /// </summary>

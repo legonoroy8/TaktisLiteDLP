@@ -7,6 +7,9 @@
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     
+    <!-- Application icon -->
+    <ApplicationIcon>$(MSBuildProjectDirectory)\logo.ico</ApplicationIcon>
+    
     <!-- Self-contained deployment settings -->
     <SelfContained>true</SelfContained>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
@@ -17,6 +20,7 @@
 
   <ItemGroup>
     <Resource Include="logo.png" />
+    <EmbeddedResource Include="logo.ico" />
   </ItemGroup>
 
   <ItemGroup>

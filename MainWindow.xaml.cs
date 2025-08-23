@@ -82,6 +82,10 @@ namespace TaktisLiteDLP
         
         // Drag and drop detection (Phase 3: Drag Operation Prevention)
         private ProtectedFolderDragDetector? _dragDetector;
+        
+        // System Tray Management
+        private SystemTrayManager? _systemTrayManager;
+        private bool _isExitingFromTray = false;
 
         /// <summary>
         /// Constructor - initializes the main window
@@ -116,8 +120,15 @@ namespace TaktisLiteDLP
                 // Ensure window is centered on screen
                 this.WindowStartupLocation = WindowStartupLocation.CenterScreen;
                 
-                // Register cleanup event
+                // Initialize system tray functionality
+                InitializeSystemTray();
+                
+                // Handle initial window state based on startup settings
+                HandleStartupWindowState();
+                
+                // Register cleanup and window state events
                 this.Closing += Window_Closing;
+                this.StateChanged += Window_StateChanged;
             }
             catch (Exception ex)
             {
@@ -135,6 +146,180 @@ namespace TaktisLiteDLP
                 Close();
             }
         }
+
+        #region System Tray Integration
+        
+        /// <summary>
+        /// Initializes the system tray functionality based on user settings
+        /// </summary>
+        private void InitializeSystemTray()
+        {
+            try
+            {
+                if (_settingsManager.ShowTrayOnStartup)
+                {
+                    // Initialize system tray manager
+                    _systemTrayManager = new SystemTrayManager(this, _settingsManager, _logger);
+                    
+                    // Subscribe to tray events
+                    _systemTrayManager.ShowWindowRequested += OnTrayShowWindowRequested;
+                    _systemTrayManager.ExitApplicationRequested += OnTrayExitApplicationRequested;
+                    
+                    // Set up protection status monitoring for tray icon updates
+                    _systemTrayManager.UpdateProtectionStatus(_masterToggleEnabled && !string.IsNullOrEmpty(_selectedVaultPath));
+                    
+                    _logger?.LogEvent("System tray initialized successfully", "MainWindow");
+                }
+                else
+                {
+                    _logger?.LogEvent("System tray disabled in settings - not initializing", "MainWindow");
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error initializing system tray: {ex.Message}", "MainWindow", LogLevel.Error);
+                // Continue without tray functionality - it's not critical
+            }
+        }
+        
+        /// <summary>
+        /// Handles the startup window state based on user settings
+        /// </summary>
+        private void HandleStartupWindowState()
+        {
+            try
+            {
+                if (_settingsManager.StartMinimizedToTray && _systemTrayManager != null)
+                {
+                    // Start minimized to tray - hide the window immediately
+                    this.WindowState = WindowState.Minimized;
+                    this.Hide();
+                    _systemTrayManager.ShowTrayIcon();
+                    
+                    _logger?.LogEvent("Application started minimized to system tray", "MainWindow");
+                    
+                    // Show startup notification if notifications are enabled
+                    if (_settingsManager.ShowTrayNotifications)
+                    {
+                        _systemTrayManager.ShowNotification(
+                            "Taktis Lite DLP Started", 
+                            "Application is running in the background. Click the tray icon to access.", 
+                            NotificationType.Info);
+                    }
+                }
+                else
+                {
+                    // Show window normally
+                    this.Show();
+                    this.WindowState = WindowState.Normal;
+                    _logger?.LogEvent("Application started with window visible", "MainWindow");
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error handling startup window state: {ex.Message}", "MainWindow", LogLevel.Error);
+                // Fallback to normal window display
+                this.Show();
+                this.WindowState = WindowState.Normal;
+            }
+        }
+        
+        /// <summary>
+        /// Handles window state changes for tray integration
+        /// </summary>
+        private void Window_StateChanged(object? sender, EventArgs e)
+        {
+            try
+            {
+                if (this.WindowState == WindowState.Minimized && _settingsManager.MinimizeToTray)
+                {
+                    // Hide to system tray when minimized
+                    this.Hide();
+                    _systemTrayManager?.ShowTrayIcon();
+                    
+                    _logger?.LogEvent("Window minimized to system tray", "MainWindow");
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error handling window state change: {ex.Message}", "MainWindow", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Handles show window requests from the system tray
+        /// </summary>
+        private void OnTrayShowWindowRequested(object? sender, EventArgs e)
+        {
+            try
+            {
+                // Show and activate the window
+                this.Show();
+                this.WindowState = WindowState.Normal;
+                this.Activate();
+                this.Focus();
+                
+                _logger?.LogEvent("Window restored from system tray", "MainWindow");
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error showing window from tray: {ex.Message}", "MainWindow", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Handles exit application requests from the system tray
+        /// </summary>
+        private void OnTrayExitApplicationRequested(object? sender, EventArgs e)
+        {
+            try
+            {
+                _logger?.LogEvent("Application exit requested from system tray", "MainWindow");
+                
+                // Bypass the CloseToTray setting when explicitly exiting from tray
+                _isExitingFromTray = true;
+                this.Close();
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error handling tray exit request: {ex.Message}", "MainWindow", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Updates the system tray protection status display
+        /// </summary>
+        private void UpdateSystemTrayStatus(bool isProtected)
+        {
+            try
+            {
+                _systemTrayManager?.UpdateProtectionStatus(isProtected);
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error updating system tray status: {ex.Message}", "MainWindow", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Shows a system tray notification if enabled
+        /// </summary>
+        private void ShowTrayNotification(string title, string message, NotificationType type)
+        {
+            try
+            {
+                if (_settingsManager.ShowTrayNotifications && _systemTrayManager != null)
+                {
+                    _systemTrayManager.ShowNotification(title, message, type);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error showing tray notification: {ex.Message}", "MainWindow", LogLevel.Error);
+            }
+        }
+        
+        #endregion
 
         /// <summary>
         /// Restores the last selected vault path from settings if available
@@ -271,7 +456,7 @@ namespace TaktisLiteDLP
 
         /// <summary>
         /// Event handler for Settings button click
-        /// Opens the comprehensive settings window
+        /// Opens the comprehensive settings window with password protection if enabled
         /// </summary>
         /// <param name="sender">The button that was clicked</param>
         /// <param name="e">Event arguments</param>
@@ -279,13 +464,28 @@ namespace TaktisLiteDLP
         {
             try
             {
+                // Check if password is required to open settings
+                if (_settingsManager.CurrentSettings.RequirePasswordForSettings && _settingsManager.IsPasswordSet())
+                {
+                    string operationDescription = "Open Taktis Lite DLP Settings";
+                    if (!PasswordPromptDialog.PromptForPassword(operationDescription, "Settings", _settingsManager, this))
+                    {
+                        // Password verification failed - do not open settings
+                        _logger?.LogEvent("Settings access denied - password verification failed", "MainWindow");
+                        return;
+                    }
+                }
+                
                 // Create and show the settings window
                 var settingsWindow = new SettingsWindow();
                 settingsWindow.Owner = this; // Set as child window
                 settingsWindow.ShowDialog(); // Show as modal dialog
+                
+                _logger?.LogEvent("Settings window opened successfully", "MainWindow");
             }
             catch (Exception ex)
             {
+                _logger?.LogEvent($"Error opening Settings window: {ex.Message}", "MainWindow", LogLevel.Error);
                 MessageBox.Show($"Error opening Settings window: {ex.Message}", 
                               "Settings Error", 
                               MessageBoxButton.OK, 
@@ -448,22 +648,50 @@ namespace TaktisLiteDLP
                 buttonContent.Children.Add(new TextBlock { Text = "Select Vault Folder", VerticalAlignment = VerticalAlignment.Center });
                 SelectVaultButton.Content = buttonContent;
             }
+            
+            // Update system tray status as well
+            UpdateSystemTrayStatus(isProtected);
         }
         
         /// <summary>
-        /// Minimizes the window
+        /// Minimizes the window - behavior depends on tray settings
         /// </summary>
         private void MinimizeWindow_Click(object sender, RoutedEventArgs e)
         {
-            this.WindowState = WindowState.Minimized;
+            if (_settingsManager.MinimizeToTray)
+            {
+                // Hide window to system tray
+                this.Hide();
+                _systemTrayManager?.ShowTrayIcon();
+                
+                _logger?.LogEvent("Window minimized to system tray", "MainWindow");
+            }
+            else
+            {
+                // Traditional minimize to taskbar
+                this.WindowState = WindowState.Minimized;
+                _logger?.LogEvent("Window minimized to taskbar", "MainWindow");
+            }
         }
         
         /// <summary>
-        /// Closes the application
+        /// Closes the application - behavior depends on tray settings
         /// </summary>
         private void CloseWindow_Click(object sender, RoutedEventArgs e)
         {
-            this.Close();
+            if (_settingsManager.CloseToTray)
+            {
+                // Hide window to system tray instead of closing
+                this.Hide();
+                _systemTrayManager?.ShowTrayIcon();
+                
+                _logger?.LogEvent("Window closed to system tray", "MainWindow");
+            }
+            else
+            {
+                // Actually close the application
+                this.Close();
+            }
         }
         
         /// <summary>
@@ -720,6 +948,9 @@ namespace TaktisLiteDLP
                 ProtectionStatus.Text = $"Status: Protected ({_vaultActivityCount} events)";
                 ProtectionStatus.ToolTip = $"Last activity: {activityText}";
             }
+            
+            // Also update system tray with activity information
+            _systemTrayManager?.UpdateProtectionStatus(isProtected);
         }
         
         #endregion
@@ -2074,6 +2305,7 @@ namespace TaktisLiteDLP
         /// <summary>
         /// Window closing event handler
         /// Performs cleanup before the window closes following safety guidelines
+        /// Handles CloseToTray behavior when enabled
         /// </summary>
         /// <param name="sender">The window being closed</param>
         /// <param name="e">Cancel event arguments</param>
@@ -2081,20 +2313,43 @@ namespace TaktisLiteDLP
         {
             try
             {
-                // Check if password verification is required for closing the application
-                if (_settingsManager.IsPasswordSet())
+                // Check if this is a close-to-tray scenario (not an explicit exit from tray)
+                if (!_isExitingFromTray && _settingsManager.CloseToTray && _systemTrayManager != null)
+                {
+                    // Cancel the close and hide to system tray instead
+                    e.Cancel = true;
+                    this.Hide();
+                    _systemTrayManager.ShowTrayIcon();
+                    
+                    _logger?.LogEvent("Window closed to system tray (CloseToTray enabled)", "MainWindow");
+                    
+                    // Show notification if enabled
+                    if (_settingsManager.ShowTrayNotifications)
+                    {
+                        _systemTrayManager.ShowNotification(
+                            "Taktis Lite DLP",
+                            "Application minimized to system tray. Protection services remain active.",
+                            NotificationType.Info);
+                    }
+                    
+                    return; // Exit early - don't perform shutdown cleanup
+                }
+                
+                // Check if password verification is required for actual application exit
+                // Skip password prompt if exiting from tray (password already verified in SystemTrayManager)
+                if (_settingsManager.IsPasswordSet() && !_isExitingFromTray)
                 {
                     string operationDescription = "Close Taktis Lite DLP application";
                     if (!PasswordPromptDialog.PromptForPassword(operationDescription, "System", _settingsManager, this))
                     {
                         // Password verification failed - cancel the close operation
                         e.Cancel = true;
-                        _logger?.LogEvent("Application close cancelled - password verification failed", "MainWindow");
+                        _logger?.LogEvent("Application exit cancelled - password verification failed (from window)", "MainWindow");
                         return;
                     }
                 }
                 
-                _logger?.LogEvent("Application shutting down", "MainWindow");
+                _logger?.LogEvent($"Application shutting down ({(_isExitingFromTray ? "from system tray" : "from main window")})", "MainWindow");
                 
                 // Unsubscribe from settings events
                 _settingsManager.SettingsChanged -= OnSettingsChanged;
@@ -2110,6 +2365,23 @@ namespace TaktisLiteDLP
                 
                 // Clear temporary authorizations
                 _temporaryAuthorizations.Clear();
+                
+                // Cleanup system tray
+                if (_systemTrayManager != null)
+                {
+                    try
+                    {
+                        _systemTrayManager.ShowWindowRequested -= OnTrayShowWindowRequested;
+                        _systemTrayManager.ExitApplicationRequested -= OnTrayExitApplicationRequested;
+                        _systemTrayManager.Dispose();
+                        _systemTrayManager = null;
+                        _logger?.LogEvent("System tray manager disposed", "MainWindow");
+                    }
+                    catch (Exception trayEx)
+                    {
+                        System.Diagnostics.Debug.WriteLine($"Error disposing system tray: {trayEx.Message}");
+                    }
+                }
                 
                 // Dispose logger last
                 _logger?.Dispose();

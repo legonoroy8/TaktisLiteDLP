@@ -176,6 +176,191 @@ namespace TaktisLiteDLP
             }
         }
         
+        /// <summary>
+        /// Gets or sets whether the application should minimize to system tray
+        /// </summary>
+        public bool MinimizeToTray
+        {
+            get
+            {
+                lock (_lockObject)
+                {
+                    return _currentSettings.MinimizeToTray;
+                }
+            }
+            set
+            {
+                lock (_lockObject)
+                {
+                    if (_currentSettings.MinimizeToTray != value)
+                    {
+                        var oldValue = _currentSettings.MinimizeToTray;
+                        _currentSettings.MinimizeToTray = value;
+                        
+                        _logger?.LogEvent($"MinimizeToTray changed from {oldValue} to {value}", "SettingsManager");
+                        
+                        SettingsChanged?.Invoke(this, new SettingsChangedEventArgs
+                        {
+                            SettingName = "MinimizeToTray",
+                            OldValue = oldValue,
+                            NewValue = value,
+                            RequiresRestart = false
+                        });
+                        
+                        SaveSettings();
+                    }
+                }
+            }
+        }
+        
+        /// <summary>
+        /// Gets or sets whether the application should show tray notifications
+        /// </summary>
+        public bool ShowTrayNotifications
+        {
+            get
+            {
+                lock (_lockObject)
+                {
+                    return _currentSettings.ShowTrayNotifications;
+                }
+            }
+            set
+            {
+                lock (_lockObject)
+                {
+                    if (_currentSettings.ShowTrayNotifications != value)
+                    {
+                        var oldValue = _currentSettings.ShowTrayNotifications;
+                        _currentSettings.ShowTrayNotifications = value;
+                        
+                        _logger?.LogEvent($"ShowTrayNotifications changed from {oldValue} to {value}", "SettingsManager");
+                        
+                        SettingsChanged?.Invoke(this, new SettingsChangedEventArgs
+                        {
+                            SettingName = "ShowTrayNotifications",
+                            OldValue = oldValue,
+                            NewValue = value,
+                            RequiresRestart = false
+                        });
+                        
+                        SaveSettings();
+                    }
+                }
+            }
+        }
+        
+        /// <summary>
+        /// Gets or sets whether the application should close to tray instead of exiting
+        /// </summary>
+        public bool CloseToTray
+        {
+            get
+            {
+                lock (_lockObject)
+                {
+                    return _currentSettings.CloseToTray;
+                }
+            }
+            set
+            {
+                lock (_lockObject)
+                {
+                    if (_currentSettings.CloseToTray != value)
+                    {
+                        var oldValue = _currentSettings.CloseToTray;
+                        _currentSettings.CloseToTray = value;
+                        
+                        _logger?.LogEvent($"CloseToTray changed from {oldValue} to {value}", "SettingsManager");
+                        
+                        SettingsChanged?.Invoke(this, new SettingsChangedEventArgs
+                        {
+                            SettingName = "CloseToTray",
+                            OldValue = oldValue,
+                            NewValue = value,
+                            RequiresRestart = false
+                        });
+                        
+                        SaveSettings();
+                    }
+                }
+            }
+        }
+        
+        /// <summary>
+        /// Gets or sets whether the application should start minimized to tray
+        /// </summary>
+        public bool StartMinimizedToTray
+        {
+            get
+            {
+                lock (_lockObject)
+                {
+                    return _currentSettings.StartMinimizedToTray;
+                }
+            }
+            set
+            {
+                lock (_lockObject)
+                {
+                    if (_currentSettings.StartMinimizedToTray != value)
+                    {
+                        var oldValue = _currentSettings.StartMinimizedToTray;
+                        _currentSettings.StartMinimizedToTray = value;
+                        
+                        _logger?.LogEvent($"StartMinimizedToTray changed from {oldValue} to {value}", "SettingsManager");
+                        
+                        SettingsChanged?.Invoke(this, new SettingsChangedEventArgs
+                        {
+                            SettingName = "StartMinimizedToTray",
+                            OldValue = oldValue,
+                            NewValue = value,
+                            RequiresRestart = true
+                        });
+                        
+                        SaveSettings();
+                    }
+                }
+            }
+        }
+        
+        /// <summary>
+        /// Gets or sets whether the tray icon should be visible on startup
+        /// </summary>
+        public bool ShowTrayOnStartup
+        {
+            get
+            {
+                lock (_lockObject)
+                {
+                    return _currentSettings.ShowTrayOnStartup;
+                }
+            }
+            set
+            {
+                lock (_lockObject)
+                {
+                    if (_currentSettings.ShowTrayOnStartup != value)
+                    {
+                        var oldValue = _currentSettings.ShowTrayOnStartup;
+                        _currentSettings.ShowTrayOnStartup = value;
+                        
+                        _logger?.LogEvent($"ShowTrayOnStartup changed from {oldValue} to {value}", "SettingsManager");
+                        
+                        SettingsChanged?.Invoke(this, new SettingsChangedEventArgs
+                        {
+                            SettingName = "ShowTrayOnStartup",
+                            OldValue = oldValue,
+                            NewValue = value,
+                            RequiresRestart = false
+                        });
+                        
+                        SaveSettings();
+                    }
+                }
+            }
+        }
+        
         #endregion
         
         #region Public Methods - Settings Management
@@ -753,17 +938,8 @@ namespace TaktisLiteDLP
         public List<string> VaultFolders { get; set; } = new();
         public string DefaultVaultPath { get; set; } = string.Empty;
         
-        // Password prompt settings
-        public bool PromptOnCopy { get; set; } = true;
-        public bool PromptOnMove { get; set; } = true;
-        public bool PromptOnDelete { get; set; } = true;
-        public bool PromptOnUpload { get; set; } = true;
-        public bool PromptOnPrint { get; set; } = true;
-        public bool PromptOnClipboard { get; set; } = true;
-        
         // Process management
         public List<string> AuthorizedProcesses { get; set; } = new();
-        public List<string> ExcludedProcesses { get; set; } = new();
         
         // Configurable process detection arrays with comprehensive Windows application coverage
         public List<string> FileProcessesBlacklist { get; set; } = new() 
@@ -914,6 +1090,13 @@ namespace TaktisLiteDLP
         // Logging settings
         public int LogRetentionDays { get; set; } = 30;
         
+        // System Tray settings
+        public bool MinimizeToTray { get; set; } = true;
+        public bool ShowTrayNotifications { get; set; } = true;
+        public bool StartMinimizedToTray { get; set; } = false;
+        public bool CloseToTray { get; set; } = true; // Close to tray vs. actual exit
+        public bool ShowTrayOnStartup { get; set; } = true;
+        
         /// <summary>
         /// Creates a deep copy of the settings
         /// </summary>
@@ -924,14 +1107,7 @@ namespace TaktisLiteDLP
                 MasterSwitchEnabled = this.MasterSwitchEnabled,
                 VaultFolders = new List<string>(this.VaultFolders),
                 DefaultVaultPath = this.DefaultVaultPath,
-                PromptOnCopy = this.PromptOnCopy,
-                PromptOnMove = this.PromptOnMove,
-                PromptOnDelete = this.PromptOnDelete,
-                PromptOnUpload = this.PromptOnUpload,
-                PromptOnPrint = this.PromptOnPrint,
-                PromptOnClipboard = this.PromptOnClipboard,
                 AuthorizedProcesses = new List<string>(this.AuthorizedProcesses),
-                ExcludedProcesses = new List<string>(this.ExcludedProcesses),
                 FileProcessesBlacklist = new List<string>(this.FileProcessesBlacklist),
                 FileHandlersMonitoringList = new List<string>(this.FileHandlersMonitoringList),
                 ClipboardVaultProcessesBlacklist = new List<string>(this.ClipboardVaultProcessesBlacklist),
@@ -944,7 +1120,12 @@ namespace TaktisLiteDLP
                 IsPasswordSet = this.IsPasswordSet,
                 LaunchAtStartup = this.LaunchAtStartup,
                 RequirePasswordForSettings = this.RequirePasswordForSettings,
-                LogRetentionDays = this.LogRetentionDays
+                LogRetentionDays = this.LogRetentionDays,
+                MinimizeToTray = this.MinimizeToTray,
+                ShowTrayNotifications = this.ShowTrayNotifications,
+                StartMinimizedToTray = this.StartMinimizedToTray,
+                CloseToTray = this.CloseToTray,
+                ShowTrayOnStartup = this.ShowTrayOnStartup
             };
         }
     }

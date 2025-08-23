@@ -212,21 +212,6 @@
                                 </StackPanel>
                             </Border>
                             
-                            <!-- Password Prompt Settings -->
-                            <Border Background="#FFF8F9FA" CornerRadius="8" Padding="15" Margin="0,0,0,15">
-                                <StackPanel>
-                                    <TextBlock Text="Password prompt settings (per outbound action):" 
-                                               FontWeight="SemiBold" Margin="0,0,0,10" Foreground="#FF2C5F5F"/>
-                                    <UniformGrid Columns="3" HorizontalAlignment="Left">
-                                        <CheckBox Name="CopyCheckBox" Content="Copy" Margin="0,0,20,8" IsChecked="True"/>
-                                        <CheckBox Name="MoveCheckBox" Content="Move" Margin="0,0,20,8" IsChecked="True"/>
-                                        <CheckBox Name="DeleteCheckBox" Content="Delete" Margin="0,0,20,8" IsChecked="True"/>
-                                        <CheckBox Name="UploadCheckBox" Content="Upload" Margin="0,0,20,8" IsChecked="True"/>
-                                        <CheckBox Name="PrintCheckBox" Content="Print" Margin="0,0,20,8" IsChecked="True"/>
-                                        <CheckBox Name="ClipboardCheckBox" Content="Clipboard" Margin="0,0,20,8" IsChecked="True"/>
-                                    </UniformGrid>
-                                </StackPanel>
-                            </Border>
                             
                             <!-- Temporary Clipboard Authorization Duration -->
                             <Border Background="#FFECF0F1" CornerRadius="8" Padding="15">
@@ -235,7 +220,7 @@
                                                FontWeight="SemiBold" Margin="0,0,0,10" Foreground="#FF2C5F5F"/>
                                     <StackPanel Orientation="Horizontal">
                                         <TextBlock Text="Duration:" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                                        <TextBox Name="ClipboardDurationTextBox" Width="80" Height="30" 
+                                        <TextBox Name="ClipboardDurationTextBox" Width="100" Height="32" 
                                                  Text="60" Padding="8" FontSize="12" VerticalAlignment="Center"/>
                                         <TextBlock Text="minutes" VerticalAlignment="Center" Margin="10,0,0,0"/>
                                         <TextBlock Text="(Default: 5 minutes)" VerticalAlignment="Center" 
@@ -298,7 +283,7 @@
                                         <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
                                             <TextBlock Text="Confirm:" Width="80" VerticalAlignment="Center"/>
                                             <PasswordBox Name="ChangeConfirmPasswordBox" Width="200" Height="30" Margin="0,0,10,0" KeyDown="PasswordBox_KeyDown"/>
-                                            <Button Name="ChangePasswordButton" Content="Change Password" Width="120" Height="30" 
+                                            <Button Name="ChangePasswordButton" Content="Change Password" Width="125" Height="30" 
                                                     Style="{StaticResource ActionButtonStyle}" Click="ChangePassword_Click"/>
                                         </StackPanel>
                                         <TextBlock Text="Enter current password and new password twice to confirm" 
@@ -317,20 +302,6 @@
                         </StackPanel>
                     </Border>
                     
-                    <!-- Notifications Section -->
-                    <Border CornerRadius="15" Padding="25" Margin="0,0,0,15" Background="#FFF8FEFE">
-                        <Border.Effect>
-                            <DropShadowEffect Color="#FF008080" Opacity="0.1" ShadowDepth="2" BlurRadius="8"/>
-                        </Border.Effect>
-                        <StackPanel>
-                            <TextBlock Text="Notifications" FontSize="18" FontWeight="SemiBold" 
-                                       Foreground="#FF2C5F5F" Margin="0,0,0,15"/>
-                            <CheckBox Name="ShowNotificationsCheckBox" Content="Show desktop notification when an operation is blocked" 
-                                      Margin="0,0,0,10" IsChecked="True"/>
-                            <CheckBox Name="SilentModeCheckBox" Content="Silent mode (log only, no popup)" 
-                                      Margin="0,0,0,10"/>
-                        </StackPanel>
-                    </Border>
                     
                     <!-- Logging Section -->
                     <Border CornerRadius="15" Padding="25" Margin="0,0,0,15" Background="#FFF8FEFE">
@@ -342,89 +313,116 @@
                                        Foreground="#FF2C5F5F" Margin="0,0,0,15"/>
                             <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
                                 <TextBlock Text="View logs for last" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                                <ComboBox Name="LogPeriodComboBox" Width="100" Height="30" SelectedIndex="0">
+                                <ComboBox Name="LogPeriodComboBox" Width="120" Height="30" SelectedIndex="0">
+                                    <ComboBoxItem Content="1 day"/>
+                                    <ComboBoxItem Content="3 days"/>
                                     <ComboBoxItem Content="7 days"/>
+                                    <ComboBoxItem Content="14 days"/>
                                     <ComboBoxItem Content="30 days"/>
-                                    <ComboBoxItem Content="90 days"/>
                                 </ComboBox>
-                                <Button Name="ExportLogsButton" Content="Export Logs" Width="100" Height="30" 
+                                <Button Name="ExportLogsButton" Content="Export Logs" Width="120" Height="32" 
                                         Style="{StaticResource ActionButtonStyle}" Margin="15,0,0,0" Click="ExportLogs_Click"/>
-                                <Button Name="ClearLogsButton" Content="Clear Logs" Width="90" Height="30" 
+                                <Button Name="ClearLogsButton" Content="Clear Logs" Width="100" Height="32" 
                                         Style="{StaticResource DangerButtonStyle}" Margin="10,0,0,0" Click="ClearLogs_Click"/>
                             </StackPanel>
                         </StackPanel>
                     </Border>
                     
-                    <!-- Exclusions Section -->
+                    
+                    
+                    <!-- System Tray Section -->
                     <Border CornerRadius="15" Padding="25" Margin="0,0,0,15" Background="#FFF8FEFE">
                         <Border.Effect>
                             <DropShadowEffect Color="#FF008080" Opacity="0.1" ShadowDepth="2" BlurRadius="8"/>
                         </Border.Effect>
                         <StackPanel>
-                            <TextBlock Text="Exclusions" FontSize="18" FontWeight="SemiBold" 
+                            <TextBlock Text="System Tray" FontSize="18" FontWeight="SemiBold" 
                                        Foreground="#FF2C5F5F" Margin="0,0,0,15"/>
                             
-                            <!-- Add Exclusion Input with Program Scanner -->
-                            <StackPanel Orientation="Horizontal" Margin="0,0,0,15">
-                                <TextBox Name="ExclusionTextBox" Width="300" Height="35" 
-                                         Text="Add process/application to bypass DLP (e.g., backup software)"
-                                         Foreground="#FF999999" Padding="10,8" FontSize="14"
-                                         GotFocus="ExclusionTextBox_GotFocus" LostFocus="ExclusionTextBox_LostFocus"/>
-                                <Button Name="AddExclusionButton" Content="Add" Width="60" Height="35" 
-                                        Style="{StaticResource ActionButtonStyle}" Margin="10,0,0,0" Click="AddExclusion_Click"/>
-                                <Button Name="ScanExclusionButton" Content="📁 Select .exe" Width="100" Height="35" 
-                                        Style="{StaticResource SecondaryButtonStyle}" Margin="10,0,0,0" Click="ScanExclusion_Click"/>
-                            </StackPanel>
+                            <!-- Enable System Tray -->
+                            <Border Background="#FFF8F9FA" CornerRadius="8" Padding="15" Margin="0,0,0,15">
+                                <StackPanel>
+                                    <CheckBox Name="ShowTrayOnStartupCheckBox" Content="Enable system tray integration" 
+                                              Margin="0,0,0,10" IsChecked="True" Checked="TrayOption_Changed" Unchecked="TrayOption_Changed"/>
+                                    <TextBlock Text="Show Taktis Lite DLP icon in the system tray with quick access menu" 
+                                               FontSize="11" Foreground="#FF7F8C8D" Margin="20,0,0,0" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </Border>
                             
-                            <!-- Exclusions List -->
-                            <Border Background="#FFF8F9FA" CornerRadius="8" Padding="15">
-                                <StackPanel Name="ExclusionsListPanel">
-                                    <Grid Margin="0,0,0,8">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="Auto"/>
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock Text="BackupSoftware.exe" Grid.Column="0" VerticalAlignment="Center"/>
-                                        <Button Content="Remove" Grid.Column="1" Width="70" Height="25" 
-                                                Style="{StaticResource DangerButtonStyle}" FontSize="11"/>
-                                    </Grid>
-                                    <Grid Margin="0,0,0,8">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="Auto"/>
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock Text="TrustedApp.exe" Grid.Column="0" VerticalAlignment="Center"/>
-                                        <Button Content="Remove" Grid.Column="1" Width="70" Height="25" 
-                                                Style="{StaticResource DangerButtonStyle}" FontSize="11"/>
-                                    </Grid>
+                            <!-- Tray Behavior Options -->
+                            <Border Name="TrayBehaviorPanel" Background="#FFECF0F1" CornerRadius="8" Padding="15" Margin="0,0,0,15">
+                                <StackPanel>
+                                    <TextBlock Text="Tray Behavior" FontWeight="SemiBold" Margin="0,0,0,10" Foreground="#FF2C5F5F"/>
+                                    
+                                    <CheckBox Name="StartMinimizedToTrayCheckBox" Content="Start minimized to system tray" 
+                                              Margin="0,0,0,8" IsChecked="False"/>
+                                    <TextBlock Text="Application starts hidden in the system tray on Windows startup" 
+                                               FontSize="11" Foreground="#FF7F8C8D" Margin="20,0,0,8" TextWrapping="Wrap"/>
+                                    
+                                    <CheckBox Name="MinimizeToTrayCheckBox" Content="Minimize to system tray" 
+                                              Margin="0,0,0,8" IsChecked="True"/>
+                                    <TextBlock Text="Hide to system tray when window is minimized (instead of taskbar)" 
+                                               FontSize="11" Foreground="#FF7F8C8D" Margin="20,0,0,8" TextWrapping="Wrap"/>
+                                    
+                                    <CheckBox Name="CloseToTrayCheckBox" Content="Close to system tray" 
+                                              Margin="0,0,0,8" IsChecked="True"/>
+                                    <TextBlock Text="Hide to system tray when window is closed (instead of exiting application)" 
+                                               FontSize="11" Foreground="#FF7F8C8D" Margin="20,0,0,0" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </Border>
+                            
+                            <!-- Tray Notifications -->
+                            <Border Name="TrayNotificationPanel" Background="#FFF8F9FA" CornerRadius="8" Padding="15">
+                                <StackPanel>
+                                    <TextBlock Text="Notifications" FontWeight="SemiBold" Margin="0,0,0,10" Foreground="#FF2C5F5F"/>
+                                    
+                                    <CheckBox Name="ShowTrayNotificationsCheckBox" Content="Show system tray notifications" 
+                                              Margin="0,0,0,8" IsChecked="True"/>
+                                    <TextBlock Text="Display balloon notifications for protection events and status changes" 
+                                               FontSize="11" Foreground="#FF7F8C8D" Margin="20,0,0,0" TextWrapping="Wrap"/>
                                 </StackPanel>
                             </Border>
                         </StackPanel>
                     </Border>
                     
-                    <!-- Diagnostics Section -->
+                    <!-- Software Blacklist and Whitelist Management Section -->
                     <Border CornerRadius="15" Padding="25" Margin="0,0,0,15" Background="#FFF8FEFE">
                         <Border.Effect>
                             <DropShadowEffect Color="#FF008080" Opacity="0.1" ShadowDepth="2" BlurRadius="8"/>
                         </Border.Effect>
                         <StackPanel>
-                            <TextBlock Text="Diagnostics" FontSize="18" FontWeight="SemiBold" 
+                            <TextBlock Text="Software Blacklist and Whitelist Management" FontSize="18" FontWeight="SemiBold" 
                                        Foreground="#FF2C5F5F" Margin="0,0,0,15"/>
-                            <Button Name="TestBlockButton" Content="Test Block Simulation" Width="160" Height="35" 
-                                    Style="{StaticResource ActionButtonStyle}" HorizontalAlignment="Left" Click="TestBlock_Click"/>
-                            <TextBlock Text="Use this to verify prompt behavior and ensure protection is working correctly." 
-                                       FontSize="12" Foreground="#FF7F8C8D" Margin="0,10,0,0" TextWrapping="Wrap"/>
-                        </StackPanel>
-                    </Border>
-                    
-                    <!-- Process Management Section -->
-                    <Border CornerRadius="15" Padding="25" Margin="0,0,0,15" Background="#FFF8FEFE">
-                        <Border.Effect>
-                            <DropShadowEffect Color="#FF008080" Opacity="0.1" ShadowDepth="2" BlurRadius="8"/>
-                        </Border.Effect>
-                        <StackPanel>
-                            <TextBlock Text="Process Management" FontSize="18" FontWeight="SemiBold" 
-                                       Foreground="#FF2C5F5F" Margin="0,0,0,15"/>
+                            
+                            <!-- Screenshot Processes Blacklist - Moved to top -->
+                            <Border Background="#FFFFE6E6" CornerRadius="8" Padding="15" Margin="0,0,0,15">
+                                <StackPanel>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                        <TextBlock Text="🚫 Screenshot Processes (blacklist)" FontWeight="SemiBold" Foreground="#FFE74C3C"/>
+                                        <Border Background="#FFE74C3C" CornerRadius="3" Margin="10,0,0,0" Padding="5,2">
+                                            <TextBlock Text="HIGH SECURITY" FontSize="10" FontWeight="Bold" Foreground="White" />
+                                        </Border>
+                                    </StackPanel>
+                                    <TextBlock Text="Screenshot tools that will be automatically terminated to prevent screen captures" 
+                                               FontSize="12" Foreground="#FFE74C3C" Margin="0,0,0,10" TextWrapping="Wrap" FontWeight="SemiBold"/>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                        <TextBox Name="ScreenshotProcessBlacklistTextBox" Width="300" Height="30" 
+                                                 Padding="8" FontSize="12" Text="Add screenshot tool name..."
+                                                 Foreground="#FF999999" GotFocus="ProcessTextBox_GotFocus" LostFocus="ProcessTextBox_LostFocus"/>
+                                        <Button Name="AddScreenshotProcessBlacklistButton" Content="Add" Width="60" Height="30" 
+                                                Style="{StaticResource DangerButtonStyle}" Margin="10,0,10,0" Click="AddScreenshotProcessBlacklist_Click"/>
+                                        <Button Name="ScanScreenshotProcessBlacklistButton" Content="Browse" Width="80" Height="30" 
+                                                Style="{StaticResource SecondaryButtonStyle}" Click="ScanScreenshotProcessBlacklist_Click"/>
+                                    </StackPanel>
+                                    <ScrollViewer Name="ScreenshotProcessBlacklistScroll" Height="120" VerticalScrollBarVisibility="Auto">
+                                        <StackPanel Name="ScreenshotProcessBlacklistPanel">
+                                            <!-- Dynamic content -->
+                                        </StackPanel>
+                                    </ScrollViewer>
+                                    <TextBlock Text="⚠️ WARNING: Added processes will be forcefully terminated immediately upon detection." 
+                                               FontSize="11" Foreground="#FFE74C3C" Margin="0,10,0,0" TextWrapping="Wrap" FontWeight="SemiBold"/>
+                                </StackPanel>
+                            </Border>
                             
                             <!-- File Processes Blacklist -->
                             <Border Background="#FFF8F9FA" CornerRadius="8" Padding="15" Margin="0,0,0,15">
@@ -437,7 +435,7 @@
                                                  Foreground="#FF999999" GotFocus="ProcessTextBox_GotFocus" LostFocus="ProcessTextBox_LostFocus"/>
                                         <Button Name="AddFileProcessBlacklistButton" Content="Add" Width="60" Height="30" 
                                                 Style="{StaticResource ActionButtonStyle}" Margin="10,0,10,0" Click="AddFileProcessBlacklist_Click"/>
-                                        <Button Name="ScanFileProcessBlacklistButton" Content="📁 Browse" Width="80" Height="30" 
+                                        <Button Name="ScanFileProcessBlacklistButton" Content="Browse" Width="80" Height="30" 
                                                 Style="{StaticResource SecondaryButtonStyle}" Click="ScanFileProcessBlacklist_Click"/>
                                     </StackPanel>
                                     <ScrollViewer Name="FileProcessBlacklistScroll" Height="120" VerticalScrollBarVisibility="Auto">
@@ -459,7 +457,7 @@
                                                  Foreground="#FF999999" GotFocus="ProcessTextBox_GotFocus" LostFocus="ProcessTextBox_LostFocus"/>
                                         <Button Name="AddFileHandlerMonitoringButton" Content="Add" Width="60" Height="30" 
                                                 Style="{StaticResource ActionButtonStyle}" Margin="10,0,10,0" Click="AddFileHandlerMonitoring_Click"/>
-                                        <Button Name="ScanFileHandlerMonitoringButton" Content="📁 Browse" Width="80" Height="30" 
+                                        <Button Name="ScanFileHandlerMonitoringButton" Content="Browse" Width="80" Height="30" 
                                                 Style="{StaticResource SecondaryButtonStyle}" Click="ScanFileHandlerMonitoring_Click"/>
                                     </StackPanel>
                                     <ScrollViewer Name="FileHandlerMonitoringScroll" Height="120" VerticalScrollBarVisibility="Auto">
@@ -467,36 +465,6 @@
                                             <!-- Dynamic content -->
                                         </StackPanel>
                                     </ScrollViewer>
-                                </StackPanel>
-                            </Border>
-                            
-                            <!-- Screenshot Processes Blacklist -->
-                            <Border Background="#FFFFE6E6" CornerRadius="8" Padding="15" Margin="0,0,0,15">
-                                <StackPanel>
-                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
-                                        <TextBlock Text="🚫 Screenshot Processes (blacklist)" FontWeight="SemiBold" Foreground="#FFE74C3C"/>
-                                        <Border Background="#FFE74C3C" CornerRadius="3" Margin="10,0,0,0" Padding="5,2">
-                                            <TextBlock Text="HIGH SECURITY" FontSize="10" FontWeight="Bold" Foreground="White" />
-                                        </Border>
-                                    </StackPanel>
-                                    <TextBlock Text="Screenshot tools that will be automatically terminated to prevent screen captures" 
-                                               FontSize="12" Foreground="#FFE74C3C" Margin="0,0,0,10" TextWrapping="Wrap" FontWeight="SemiBold"/>
-                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
-                                        <TextBox Name="ScreenshotProcessBlacklistTextBox" Width="300" Height="30" 
-                                                 Padding="8" FontSize="12" Text="Add screenshot tool name..."
-                                                 Foreground="#FF999999" GotFocus="ProcessTextBox_GotFocus" LostFocus="ProcessTextBox_LostFocus"/>
-                                        <Button Name="AddScreenshotProcessBlacklistButton" Content="Add" Width="60" Height="30" 
-                                                Style="{StaticResource DangerButtonStyle}" Margin="10,0,10,0" Click="AddScreenshotProcessBlacklist_Click"/>
-                                        <Button Name="ScanScreenshotProcessBlacklistButton" Content="📁 Browse" Width="80" Height="30" 
-                                                Style="{StaticResource SecondaryButtonStyle}" Click="ScanScreenshotProcessBlacklist_Click"/>
-                                    </StackPanel>
-                                    <ScrollViewer Name="ScreenshotProcessBlacklistScroll" Height="120" VerticalScrollBarVisibility="Auto">
-                                        <StackPanel Name="ScreenshotProcessBlacklistPanel">
-                                            <!-- Dynamic content -->
-                                        </StackPanel>
-                                    </ScrollViewer>
-                                    <TextBlock Text="⚠️ WARNING: Added processes will be forcefully terminated immediately upon detection." 
-                                               FontSize="11" Foreground="#FFE74C3C" Margin="0,10,0,0" TextWrapping="Wrap" FontWeight="SemiBold"/>
                                 </StackPanel>
                             </Border>
                             
@@ -511,7 +479,7 @@
                                                  Foreground="#FF999999" GotFocus="ProcessTextBox_GotFocus" LostFocus="ProcessTextBox_LostFocus"/>
                                         <Button Name="AddClipboardProcessBlacklistButton" Content="Add" Width="60" Height="30" 
                                                 Style="{StaticResource ActionButtonStyle}" Margin="10,0,10,0" Click="AddClipboardProcessBlacklist_Click"/>
-                                        <Button Name="ScanClipboardProcessBlacklistButton" Content="📁 Browse" Width="80" Height="30" 
+                                        <Button Name="ScanClipboardProcessBlacklistButton" Content="Browse" Width="80" Height="30" 
                                                 Style="{StaticResource SecondaryButtonStyle}" Click="ScanClipboardProcessBlacklist_Click"/>
                                     </StackPanel>
                                     <ScrollViewer Name="ClipboardProcessBlacklistScroll" Height="120" VerticalScrollBarVisibility="Auto">

@@ -17,7 +17,6 @@ namespace TaktisLiteDLP
     public partial class SettingsWindow : Window
     {
         // Private fields to store settings state
-        private List<string> _exclusionsList = new List<string>();
         private bool _hasUnsavedChanges = false;
         private bool _masterSwitchEnabled = true;
         
@@ -133,204 +132,48 @@ namespace TaktisLiteDLP
                 // Update UI elements
                 UpdateMasterSwitchUI();
                 
-                // Update control states
-                if (_masterSwitchEnabled)
-                {
-                    EnablePasswordPromptControls();
-                    UpdateStatusIndicator(true);
-                }
-                else
-                {
-                    DisablePasswordPromptControls();
-                    UpdateStatusIndicator(false);
-                }
+                // Update status indicator based on master switch
+                UpdateStatusIndicator(_masterSwitchEnabled);
 
                 _hasUnsavedChanges = true;
                 UpdateApplyButtonState();
             }
         }
 
-        /// <summary>
-        /// Disable all password prompt controls
-        /// </summary>
-        private void DisablePasswordPromptControls()
-        {
-            var controls = new[] { CopyCheckBox, MoveCheckBox, DeleteCheckBox, UploadCheckBox, PrintCheckBox, ClipboardCheckBox };
-            foreach (var control in controls)
-            {
-                if (control != null)
-                    control.IsEnabled = false;
-            }
-        }
-
-        /// <summary>
-        /// Enable all password prompt controls
-        /// </summary>
-        private void EnablePasswordPromptControls()
-        {
-            var controls = new[] { CopyCheckBox, MoveCheckBox, DeleteCheckBox, UploadCheckBox, PrintCheckBox, ClipboardCheckBox };
-            foreach (var control in controls)
-            {
-                if (control != null)
-                    control.IsEnabled = true;
-            }
-        }
 
         #endregion
 
-        #region Exclusions Management
-
-        /// <summary>
-        /// Handle exclusion textbox getting focus (clear placeholder text)
-        /// </summary>
-        private void ExclusionTextBox_GotFocus(object sender, RoutedEventArgs e)
-        {
-            var textBox = sender as TextBox;
-            if (textBox != null && textBox.Text == "Add process/application to bypass DLP (e.g., backup software)")
-            {
-                textBox.Text = "";
-                textBox.Foreground = new SolidColorBrush(Colors.Black);
-            }
-        }
-
-        /// <summary>
-        /// Handle exclusion textbox losing focus (restore placeholder if empty)
-        /// </summary>
-        private void ExclusionTextBox_LostFocus(object sender, RoutedEventArgs e)
-        {
-            var textBox = sender as TextBox;
-            if (textBox != null && string.IsNullOrWhiteSpace(textBox.Text))
-            {
-                textBox.Text = "Add process/application to bypass DLP (e.g., backup software)";
-                textBox.Foreground = new SolidColorBrush(Color.FromRgb(0x99, 0x99, 0x99));
-            }
-        }
-
-        /// <summary>
-        /// Add a new exclusion to the list
-        /// </summary>
-        private void AddExclusion_Click(object sender, RoutedEventArgs e)
-        {
-            var exclusionText = ExclusionTextBox.Text.Trim();
-            
-            if (string.IsNullOrEmpty(exclusionText) || 
-                exclusionText == "Add process/application to bypass DLP (e.g., backup software)")
-            {
-                MessageBox.Show("Please enter a valid application or process name.",
-                              "Invalid Input",
-                              MessageBoxButton.OK,
-                              MessageBoxImage.Warning);
-                return;
-            }
-
-            if (_exclusionsList.Contains(exclusionText))
-            {
-                MessageBox.Show("This exclusion already exists.",
-                              "Duplicate Entry",
-                              MessageBoxButton.OK,
-                              MessageBoxImage.Information);
-                return;
-            }
-
-            // Add to list and refresh UI
-            _exclusionsList.Add(exclusionText);
-            RefreshExclusionsList();
-            
-            // Clear the input
-            ExclusionTextBox.Text = "";
-            ExclusionTextBox_LostFocus(ExclusionTextBox, null);
-
-            _hasUnsavedChanges = true;
-            UpdateApplyButtonState();
-
-            MessageBox.Show($"Added exclusion: {exclusionText}",
-                          "Exclusion Added",
-                          MessageBoxButton.OK,
-                          MessageBoxImage.Information);
-        }
-
-        /// <summary>
-        /// Refresh the exclusions list display
-        /// </summary>
-        private void RefreshExclusionsList()
-        {
-            ExclusionsListPanel.Children.Clear();
-
-            foreach (var exclusion in _exclusionsList)
-            {
-                var grid = new Grid { Margin = new Thickness(0, 0, 0, 8) };
-                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-                var textBlock = new TextBlock
-                {
-                    Text = exclusion,
-                    VerticalAlignment = VerticalAlignment.Center
-                };
-                Grid.SetColumn(textBlock, 0);
-
-                var removeButton = new Button
-                {
-                    Content = "Remove",
-                    Width = 70,
-                    Height = 25,
-                    FontSize = 11,
-                    Style = (Style)FindResource("DangerButtonStyle"),
-                    Tag = exclusion
-                };
-                removeButton.Click += RemoveExclusion_Click;
-                Grid.SetColumn(removeButton, 1);
-
-                grid.Children.Add(textBlock);
-                grid.Children.Add(removeButton);
-                ExclusionsListPanel.Children.Add(grid);
-            }
-        }
-
-        /// <summary>
-        /// Remove an exclusion from the list
-        /// </summary>
-        private void RemoveExclusion_Click(object sender, RoutedEventArgs e)
-        {
-            var button = sender as Button;
-            if (button?.Tag is string exclusion)
-            {
-                var result = MessageBox.Show(
-                    $"Remove exclusion for '{exclusion}'?",
-                    "Remove Exclusion",
-                    MessageBoxButton.YesNo,
-                    MessageBoxImage.Question);
-
-                if (result == MessageBoxResult.Yes)
-                {
-                    _exclusionsList.Remove(exclusion);
-                    RefreshExclusionsList();
-                    
-                    _hasUnsavedChanges = true;
-                    UpdateApplyButtonState();
-                }
-            }
-        }
-
-        #endregion
 
         #region Logging
 
         /// <summary>
-        /// Export logs to file
-        /// Phase 1: Integrated with new Logger system
+        /// Export logs to file with password protection
+        /// Enhanced with password verification and updated dropdown options
         /// </summary>
         private async void ExportLogs_Click(object sender, RoutedEventArgs e)
         {
             try
             {
+                // Check if password verification is required for log operations
+                if (_settingsManager.IsPasswordSet())
+                {
+                    string operationDescription = "Export Taktis Lite DLP logs";
+                    if (!PasswordPromptDialog.PromptForPassword(operationDescription, "Logging", _settingsManager, this))
+                    {
+                        // Password verification failed - do not export logs
+                        return;
+                    }
+                }
+                
                 // Get selected time period
                 var selectedIndex = LogPeriodComboBox.SelectedIndex;
                 var daysBack = selectedIndex switch
                 {
-                    0 => 7,   // 7 days
-                    1 => 30,  // 30 days
-                    2 => 90,  // 90 days
+                    0 => 1,   // 1 day
+                    1 => 3,   // 3 days
+                    2 => 7,   // 7 days
+                    3 => 14,  // 14 days
+                    4 => 30,  // 30 days
                     _ => 7
                 };
                 
@@ -376,51 +219,68 @@ namespace TaktisLiteDLP
         }
 
         /// <summary>
-        /// Clear all logs
+        /// Clear all logs with password protection
+        /// Enhanced with password verification and actual log management
         /// </summary>
-        private void ClearLogs_Click(object sender, RoutedEventArgs e)
+        private async void ClearLogs_Click(object sender, RoutedEventArgs e)
         {
-            var result = MessageBox.Show(
-                "This will permanently delete all log entries.\n\nAre you sure you want to continue?",
-                "Clear All Logs",
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Warning);
-
-            if (result == MessageBoxResult.Yes)
+            try
             {
-                // TODO: Implement actual log clearing logic
-                MessageBox.Show("All logs have been cleared.",
-                              "Logs Cleared",
-                              MessageBoxButton.OK,
-                              MessageBoxImage.Information);
+                // Check if password verification is required for log operations
+                if (_settingsManager.IsPasswordSet())
+                {
+                    string operationDescription = "Clear all Taktis Lite DLP logs";
+                    if (!PasswordPromptDialog.PromptForPassword(operationDescription, "Logging", _settingsManager, this))
+                    {
+                        // Password verification failed - do not clear logs
+                        return;
+                    }
+                }
+                
+                var result = MessageBox.Show(
+                    "This will permanently delete all log entries.\n\nAre you sure you want to continue?",
+                    "Clear All Logs",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Warning);
 
-                _hasUnsavedChanges = true;
-                UpdateApplyButtonState();
+                if (result == MessageBoxResult.Yes)
+                {
+                    // Create temporary logger to clear existing logs
+                    using var tempLogger = new Logger();
+                    
+                    // Clear all log files
+                    var success = await tempLogger.ClearAllLogs();
+                    
+                    if (success)
+                    {
+                        MessageBox.Show("All logs have been cleared successfully.",
+                                      "Logs Cleared",
+                                      MessageBoxButton.OK,
+                                      MessageBoxImage.Information);
+                    }
+                    else
+                    {
+                        MessageBox.Show("Failed to clear some log files. Check if they are in use by another process.",
+                                      "Clear Failed",
+                                      MessageBoxButton.OK,
+                                      MessageBoxImage.Warning);
+                    }
+
+                    _hasUnsavedChanges = true;
+                    UpdateApplyButtonState();
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Error clearing logs: {ex.Message}",
+                              "Clear Error",
+                              MessageBoxButton.OK,
+                              MessageBoxImage.Error);
             }
         }
 
         #endregion
 
-        #region Diagnostics
-
-        /// <summary>
-        /// Run test block simulation
-        /// </summary>
-        private void TestBlock_Click(object sender, RoutedEventArgs e)
-        {
-            MessageBox.Show(
-                "Test Block Simulation\n\n" +
-                "This will simulate a blocked file operation to test the DLP system.\n\n" +
-                "✓ Protection system status: Active\n" +
-                "✓ Password prompt: Ready\n" +
-                "✓ Logging system: Functional\n\n" +
-                "Your DLP protection is working correctly!",
-                "Diagnostics Test",
-                MessageBoxButton.OK,
-                MessageBoxImage.Information);
-        }
-
-        #endregion
 
         #region Settings Management
 
@@ -436,26 +296,25 @@ namespace TaktisLiteDLP
                 
                 // Update local state
                 _masterSwitchEnabled = currentSettings.MasterSwitchEnabled;
-                _exclusionsList = new List<string>(currentSettings.ExcludedProcesses);
                 
                 // Update UI controls with loaded settings
                 UpdateMasterSwitchUI();
                 
-                // Password prompt settings
-                if (CopyCheckBox != null) CopyCheckBox.IsChecked = currentSettings.PromptOnCopy;
-                if (MoveCheckBox != null) MoveCheckBox.IsChecked = currentSettings.PromptOnMove;
-                if (DeleteCheckBox != null) DeleteCheckBox.IsChecked = currentSettings.PromptOnDelete;
-                if (UploadCheckBox != null) UploadCheckBox.IsChecked = currentSettings.PromptOnUpload;
-                if (PrintCheckBox != null) PrintCheckBox.IsChecked = currentSettings.PromptOnPrint;
-                if (ClipboardCheckBox != null) ClipboardCheckBox.IsChecked = currentSettings.PromptOnClipboard;
-                
-                // Notification settings
-                if (ShowNotificationsCheckBox != null) ShowNotificationsCheckBox.IsChecked = currentSettings.ShowNotifications;
-                if (SilentModeCheckBox != null) SilentModeCheckBox.IsChecked = currentSettings.SilentMode;
+                // Notification settings removed - using system tray notifications instead
                 
                 // General settings
-                if (LaunchAtStartupCheckBox != null) LaunchAtStartupCheckBox.IsChecked = currentSettings.LaunchAtStartup;
+                if (LaunchAtStartupCheckBox != null) LaunchAtStartupCheckBox.IsChecked = IsLaunchAtStartupEnabled();
                 if (RequirePasswordSettingsCheckBox != null) RequirePasswordSettingsCheckBox.IsChecked = currentSettings.RequirePasswordForSettings;
+                
+                // System tray settings
+                if (ShowTrayOnStartupCheckBox != null) ShowTrayOnStartupCheckBox.IsChecked = currentSettings.ShowTrayOnStartup;
+                if (StartMinimizedToTrayCheckBox != null) StartMinimizedToTrayCheckBox.IsChecked = currentSettings.StartMinimizedToTray;
+                if (MinimizeToTrayCheckBox != null) MinimizeToTrayCheckBox.IsChecked = currentSettings.MinimizeToTray;
+                if (CloseToTrayCheckBox != null) CloseToTrayCheckBox.IsChecked = currentSettings.CloseToTray;
+                if (ShowTrayNotificationsCheckBox != null) ShowTrayNotificationsCheckBox.IsChecked = currentSettings.ShowTrayNotifications;
+                
+                // Update tray panel visibility based on tray enabled state
+                UpdateTrayPanelVisibility(currentSettings.ShowTrayOnStartup);
                 
                 // Clipboard duration setting
                 if (ClipboardDurationTextBox != null) ClipboardDurationTextBox.Text = currentSettings.TemporaryClipboardAuthorizationDurationMinutes.ToString();
@@ -463,21 +322,11 @@ namespace TaktisLiteDLP
                 // Initialize password UI
                 UpdatePasswordUI();
                 
-                // Update exclusions list
-                RefreshExclusionsList();
-                
                 // Load process lists
                 LoadProcessLists();
                 
-                // Update control states based on master switch
-                if (_masterSwitchEnabled)
-                {
-                    EnablePasswordPromptControls();
-                }
-                else
-                {
-                    DisablePasswordPromptControls();
-                }
+                // Update status indicator based on master switch
+                UpdateStatusIndicator(_masterSwitchEnabled);
             }
             catch (Exception ex)
             {
@@ -524,18 +373,6 @@ namespace TaktisLiteDLP
                 {
                     MasterSwitchEnabled = _masterSwitchEnabled,
                     
-                    // Password prompt settings
-                    PromptOnCopy = CopyCheckBox?.IsChecked ?? true,
-                    PromptOnMove = MoveCheckBox?.IsChecked ?? true,
-                    PromptOnDelete = DeleteCheckBox?.IsChecked ?? true,
-                    PromptOnUpload = UploadCheckBox?.IsChecked ?? true,
-                    PromptOnPrint = PrintCheckBox?.IsChecked ?? true,
-                    PromptOnClipboard = ClipboardCheckBox?.IsChecked ?? true,
-                    
-                    // Notification settings
-                    ShowNotifications = ShowNotificationsCheckBox?.IsChecked ?? true,
-                    SilentMode = SilentModeCheckBox?.IsChecked ?? false,
-                    
                     // General settings
                     LaunchAtStartup = LaunchAtStartupCheckBox?.IsChecked ?? true,
                     RequirePasswordForSettings = RequirePasswordSettingsCheckBox?.IsChecked ?? true,
@@ -543,8 +380,12 @@ namespace TaktisLiteDLP
                     // Clipboard authorization settings
                     TemporaryClipboardAuthorizationDurationMinutes = int.TryParse(ClipboardDurationTextBox?.Text, out int duration) ? duration : 5,
                     
-                    // Exclusions
-                    ExcludedProcesses = new List<string>(_exclusionsList),
+                    // System tray settings
+                    ShowTrayOnStartup = ShowTrayOnStartupCheckBox?.IsChecked ?? true,
+                    StartMinimizedToTray = StartMinimizedToTrayCheckBox?.IsChecked ?? false,
+                    MinimizeToTray = MinimizeToTrayCheckBox?.IsChecked ?? true,
+                    CloseToTray = CloseToTrayCheckBox?.IsChecked ?? true,
+                    ShowTrayNotifications = ShowTrayNotificationsCheckBox?.IsChecked ?? true,
                     
                     // Keep existing values for other settings
                     AuthorizedProcesses = _settingsManager.CurrentSettings.AuthorizedProcesses,
@@ -987,7 +828,7 @@ namespace TaktisLiteDLP
             return listType switch
             {
                 "FileProcessesBlacklist" => "File Processes (blacklist)",
-                "FileHandlersMonitoringList" => "File Processes (monitoring list)",
+                "FileHandlersMonitoringList" => "File Processes (monitoring blacklist)",
                 "ClipboardVaultProcessesBlacklist" => "Clipboard Vault Processes (blacklist)",
                 "ScreenshotToolsBlacklist" => "Screenshot Tools (blacklist)",
                 _ => "Process List"
@@ -1017,60 +858,6 @@ namespace TaktisLiteDLP
         
         #endregion
         
-        #region Exclusions with Program Scanner
-        
-        /// <summary>
-        /// Show program selection dialog for exclusions (authorized processes)
-        /// </summary>
-        private void ScanExclusion_Click(object sender, RoutedEventArgs e)
-        {
-            try
-            {
-                var dialog = new ProgramSelectionDialog
-                {
-                    Owner = this
-                };
-                
-                dialog.ShowDialog();
-                
-                if (dialog.DialogResult && dialog.SelectedPrograms.Any())
-                {
-                    int addedCount = 0;
-                    foreach (var programPath in dialog.SelectedPrograms)
-                    {
-                        // For exclusions, we typically want to use the full path
-                        if (!_exclusionsList.Contains(programPath, StringComparer.OrdinalIgnoreCase))
-                        {
-                            _exclusionsList.Add(programPath);
-                            addedCount++;
-                        }
-                    }
-                    
-                    if (addedCount > 0)
-                    {
-                        RefreshExclusionsList();
-                        
-                        _hasUnsavedChanges = true;
-                        UpdateApplyButtonState();
-                        
-                        MessageBox.Show($"Added {addedCount} programs to exclusions.",
-                                      "Programs Added", MessageBoxButton.OK, MessageBoxImage.Information);
-                    }
-                    else
-                    {
-                        MessageBox.Show("All selected programs were already in the exclusions list.",
-                                      "No Changes", MessageBoxButton.OK, MessageBoxImage.Information);
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"Error opening program selection dialog: {ex.Message}",
-                              "Dialog Error", MessageBoxButton.OK, MessageBoxImage.Error);
-            }
-        }
-        
-        #endregion
         
         #endregion
 
@@ -1093,8 +880,9 @@ namespace TaktisLiteDLP
             // Subscribe to all relevant controls for change tracking
             var checkBoxes = new[]
             {
-                CopyCheckBox, MoveCheckBox, DeleteCheckBox, UploadCheckBox, PrintCheckBox, ClipboardCheckBox,
-                ShowNotificationsCheckBox, SilentModeCheckBox, LaunchAtStartupCheckBox, RequirePasswordSettingsCheckBox
+                RequirePasswordSettingsCheckBox,
+                ShowTrayOnStartupCheckBox, StartMinimizedToTrayCheckBox,
+                MinimizeToTrayCheckBox, CloseToTrayCheckBox, ShowTrayNotificationsCheckBox
             };
 
             foreach (var checkBox in checkBoxes)
@@ -1104,6 +892,13 @@ namespace TaktisLiteDLP
                     checkBox.Checked += (s, e) => { _hasUnsavedChanges = true; UpdateApplyButtonState(); };
                     checkBox.Unchecked += (s, e) => { _hasUnsavedChanges = true; UpdateApplyButtonState(); };
                 }
+            }
+            
+            // Subscribe to Launch at Startup with special handling for immediate registry update
+            if (LaunchAtStartupCheckBox != null)
+            {
+                LaunchAtStartupCheckBox.Checked += LaunchAtStartupCheckBox_Changed;
+                LaunchAtStartupCheckBox.Unchecked += LaunchAtStartupCheckBox_Changed;
             }
 
             if (LogPeriodComboBox != null)
@@ -1347,6 +1142,168 @@ namespace TaktisLiteDLP
                     ChangePassword_Click(null, null);
                 }
             }
+        }
+        
+        #endregion
+        
+        #region System Tray Event Handlers
+        
+        /// <summary>
+        /// Handle system tray option changes to update panel visibility
+        /// </summary>
+        private void TrayOption_Changed(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                var checkBox = sender as CheckBox;
+                if (checkBox == ShowTrayOnStartupCheckBox)
+                {
+                    // Update tray panel visibility based on main tray checkbox
+                    bool trayEnabled = checkBox.IsChecked ?? false;
+                    UpdateTrayPanelVisibility(trayEnabled);
+                    
+                    _hasUnsavedChanges = true;
+                    UpdateApplyButtonState();
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Error handling tray option change: {ex.Message}", "Error",
+                              MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+        
+        /// <summary>
+        /// Update visibility of tray behavior panels based on tray enabled state
+        /// </summary>
+        private void UpdateTrayPanelVisibility(bool trayEnabled)
+        {
+            try
+            {
+                var trayBehaviorPanel = FindName("TrayBehaviorPanel") as Border;
+                var trayNotificationPanel = FindName("TrayNotificationPanel") as Border;
+                
+                if (trayBehaviorPanel != null)
+                {
+                    trayBehaviorPanel.Visibility = trayEnabled ? Visibility.Visible : Visibility.Collapsed;
+                }
+                
+                if (trayNotificationPanel != null)
+                {
+                    trayNotificationPanel.Visibility = trayEnabled ? Visibility.Visible : Visibility.Collapsed;
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Error updating tray panel visibility: {ex.Message}", "Error",
+                              MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+        
+        #endregion
+        
+        #region Launch at Startup Management
+        
+        /// <summary>
+        /// Handle launch at startup checkbox change
+        /// </summary>
+        private void LaunchAtStartupCheckBox_Changed(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                var checkBox = sender as CheckBox;
+                if (checkBox != null)
+                {
+                    bool enableStartup = checkBox.IsChecked ?? false;
+                    
+                    // Update the Windows registry for startup behavior
+                    if (enableStartup)
+                    {
+                        EnableLaunchAtStartup();
+                    }
+                    else
+                    {
+                        DisableLaunchAtStartup();
+                    }
+                    
+                    _hasUnsavedChanges = true;
+                    UpdateApplyButtonState();
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Error handling launch at startup change: {ex.Message}", "Error",
+                              MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+        
+        /// <summary>
+        /// Enable launch at Windows startup
+        /// </summary>
+        private void EnableLaunchAtStartup()
+        {
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run", true))
+                {
+                    if (key != null)
+                    {
+                        string exePath = System.Reflection.Assembly.GetExecutingAssembly().Location;
+                        key.SetValue("Taktis Lite DLP", $"\"{exePath}\"");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Failed to enable launch at startup: {ex.Message}", "Startup Error",
+                              MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+        
+        /// <summary>
+        /// Disable launch at Windows startup
+        /// </summary>
+        private void DisableLaunchAtStartup()
+        {
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run", true))
+                {
+                    if (key != null)
+                    {
+                        key.DeleteValue("Taktis Lite DLP", false);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Failed to disable launch at startup: {ex.Message}", "Startup Error",
+                              MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+        
+        /// <summary>
+        /// Check if launch at startup is currently enabled
+        /// </summary>
+        private bool IsLaunchAtStartupEnabled()
+        {
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run"))
+                {
+                    if (key != null)
+                    {
+                        object value = key.GetValue("Taktis Lite DLP");
+                        return value != null;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Failed to check startup status: {ex.Message}", "Startup Error",
+                              MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+            return false;
         }
         
         #endregion
