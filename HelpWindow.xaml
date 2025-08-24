@@ -123,27 +123,40 @@
                 <StackPanel>
                     
                     <!-- Welcome Section -->
-                    <Border CornerRadius="15" Padding="25" Margin="0,0,0,20">
+                    <Border CornerRadius="15" Padding="45" Margin="0,0,0,20">
                         <Border.Background>
                             <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-                                <GradientStop Color="#FFE8F5E8" Offset="0"/>
-                                <GradientStop Color="#FFF0F9F0" Offset="1"/>
+                                <GradientStop Color="#FFE6F9F9" Offset="0"/>
+                                <GradientStop Color="#FFD1F5F5" Offset="1"/>
                             </LinearGradientBrush>
                         </Border.Background>
                         <Border.Effect>
-                            <DropShadowEffect Color="#FF27AE60" Opacity="0.1" ShadowDepth="2" BlurRadius="8"/>
+                            <DropShadowEffect Color="#FF008080" Opacity="0.1" ShadowDepth="2" BlurRadius="8"/>
                         </Border.Effect>
                         
-                        <StackPanel>
-                            <TextBlock Text="Welcome" FontSize="22" FontWeight="SemiBold" 
-                                       Foreground="#FF2C5F5F" Margin="0,0,0,15"/>
-                            <Border BorderBrush="#FF27AE60" BorderThickness="0,0,0,2" Padding="0,0,0,10" Margin="0,0,0,15">
-                                <TextBlock Text="Welcome" FontSize="22" FontWeight="SemiBold" 
-                                           Foreground="#FF2C5F5F" Visibility="Collapsed"/>
-                            </Border>
-                            <TextBlock Text="Taktis Lite DLP protects files in your vault folders by requiring a password for any action that moves data out of the vault." 
-                                       FontSize="16" FontWeight="Medium" Foreground="#FF2C5F5F" 
-                                       TextAlignment="Center" TextWrapping="Wrap"/>
+                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <TextBlock Text="📖" FontSize="60" HorizontalAlignment="Center" Margin="0,0,0,30"/>
+                            <TextBlock Text="Welcome to Taktis Lite DLP Help" 
+                                       FontSize="36" 
+                                       FontFamily="Segoe UI Light"
+                                       Foreground="#FF2C5F5F" 
+                                       FontWeight="Light"
+                                       HorizontalAlignment="Center"
+                                       Margin="0,0,0,22" />
+                            <TextBlock Text="Your Complete Guide to Data Loss Prevention" 
+                                       FontSize="20" 
+                                       FontFamily="Segoe UI"
+                                       Foreground="#FF4A7A7A" 
+                                       HorizontalAlignment="Center"
+                                       Margin="0,0,0,27" />
+                            <TextBlock Text="Learn how Taktis Lite DLP protects your sensitive files with enterprise-grade security, password authentication, and comprehensive monitoring. Find answers, troubleshooting tips, and expert guidance to make the most of your data protection solution." 
+                                       FontSize="15" 
+                                       FontFamily="Segoe UI"
+                                       Foreground="#FF666666" 
+                                       HorizontalAlignment="Center"
+                                       TextWrapping="Wrap"
+                                       TextAlignment="Center"
+                                       MaxWidth="675" />
                         </StackPanel>
                     </Border>
                     
@@ -194,6 +207,95 @@
                         </StackPanel>
                     </Border>
                     
+                    <!-- Essential Usage Guides Section - Moved below How It Works -->
+                    <Border CornerRadius="15" Padding="25" Margin="0,0,0,20" Background="#FFF8FEFE">
+                        <Border.Effect>
+                            <DropShadowEffect Color="#FF27AE60" Opacity="0.1" ShadowDepth="2" BlurRadius="8"/>
+                        </Border.Effect>
+                        
+                        <StackPanel>
+                            <TextBlock Text="Essential Usage Guides" FontSize="20" FontWeight="SemiBold" 
+                                       Foreground="#FF2C5F5F" Margin="0,0,0,20"
+                                       TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType"/>
+                            
+                            <UniformGrid Columns="2" HorizontalAlignment="Stretch">
+                                <!-- Bulk Operations Guide -->
+                                <Border Background="#FFFEF8E6" CornerRadius="12" Padding="20" Margin="0,0,10,15" BorderBrush="#FFFF9800" BorderThickness="2">
+                                    <Border.Effect>
+                                        <DropShadowEffect Color="#FFFF9800" Opacity="0.15" ShadowDepth="2" BlurRadius="8"/>
+                                    </Border.Effect>
+                                    <StackPanel>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                            <TextBlock Text="⚠️" FontSize="20" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                            <TextBlock Text="Bulk File Operations" FontSize="16" FontWeight="SemiBold" 
+                                                       Foreground="#FFFF6F00" VerticalAlignment="Center"
+                                                       TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType"/>
+                                        </StackPanel>
+                                        <TextBlock Text="When transferring many files (backups, large folders), temporarily disable DLP protection:" 
+                                                   FontSize="13" Foreground="#FF8A5A00" TextWrapping="Wrap" Margin="0,0,0,10" FontWeight="Medium"
+                                                   TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType"/>
+                                        <StackPanel Margin="10,0,0,0">
+                                            <TextBlock FontSize="12" Foreground="#FF8A5A00" TextWrapping="Wrap" Margin="0,0,0,5"
+                                                       TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType">
+                                                <Run Text="1." FontWeight="Bold"/>
+                                                <Run Text="Turn off Master Switch in main window"/>
+                                            </TextBlock>
+                                            <TextBlock FontSize="12" Foreground="#FF8A5A00" TextWrapping="Wrap" Margin="0,0,0,5"
+                                                       TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType">
+                                                <Run Text="2." FontWeight="Bold"/>
+                                                <Run Text="Perform your bulk operations"/>
+                                            </TextBlock>
+                                            <TextBlock FontSize="12" Foreground="#FF8A5A00" TextWrapping="Wrap"
+                                                       TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType">
+                                                <Run Text="3." FontWeight="Bold"/>
+                                                <Run Text="Re-enable protection when done"/>
+                                            </TextBlock>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+                                
+                                <!-- System Tray Exit Guide -->
+                                <Border Background="#FFF0F8FF" CornerRadius="12" Padding="20" Margin="10,0,0,15" BorderBrush="#FF4169E1" BorderThickness="2">
+                                    <Border.Effect>
+                                        <DropShadowEffect Color="#FF4169E1" Opacity="0.15" ShadowDepth="2" BlurRadius="8"/>
+                                    </Border.Effect>
+                                    <StackPanel>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                            <TextBlock Text="🖥️" FontSize="20" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                            <TextBlock Text="Properly Closing the App" FontSize="16" FontWeight="SemiBold" 
+                                                       Foreground="#FF1E3A8A" VerticalAlignment="Center"
+                                                       TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType"/>
+                                        </StackPanel>
+                                        <TextBlock Text="Taktis Lite DLP runs in the system tray to maintain protection. To fully close the application:" 
+                                                   FontSize="13" Foreground="#FF374151" TextWrapping="Wrap" Margin="0,0,0,10" FontWeight="Medium"
+                                                   TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType"/>
+                                        <StackPanel Margin="10,0,0,0">
+                                            <TextBlock FontSize="12" Foreground="#FF374151" TextWrapping="Wrap" Margin="0,0,0,5"
+                                                       TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType">
+                                                <Run Text="1." FontWeight="Bold"/>
+                                                <Run Text="Look for Taktis icon in system tray (bottom-right)"/>
+                                            </TextBlock>
+                                            <TextBlock FontSize="12" Foreground="#FF374151" TextWrapping="Wrap" Margin="0,0,0,5"
+                                                       TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType">
+                                                <Run Text="2." FontWeight="Bold"/>
+                                                <Run Text="Right-click the Taktis icon"/>
+                                            </TextBlock>
+                                            <TextBlock FontSize="12" Foreground="#FF374151" TextWrapping="Wrap"
+                                                       TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType">
+                                                <Run Text="3." FontWeight="Bold"/>
+                                                <Run Text="Select 'Exit' from the context menu"/>
+                                            </TextBlock>
+                                        </StackPanel>
+                                        <TextBlock Text="💡 Closing the main window only minimizes to tray - it doesn't stop protection!" 
+                                                   FontSize="11" Foreground="#FF1E3A8A" TextWrapping="Wrap" Margin="0,8,0,0" 
+                                                   FontStyle="Italic" FontWeight="Medium"
+                                                   TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType"/>
+                                    </StackPanel>
+                                </Border>
+                            </UniformGrid>
+                        </StackPanel>
+                    </Border>
+                    
                     <!-- Settings Overview Section -->
                     <Border CornerRadius="15" Padding="25" Margin="0,0,0,20" Background="#FFF8FEFE">
                         <Border.Effect>
@@ -205,58 +307,58 @@
                                        Foreground="#FF2C5F5F" Margin="0,0,0,20"/>
                             
                             <UniformGrid Columns="2" HorizontalAlignment="Stretch">
-                                <!-- Vault Management Card -->
+                                <!-- Master Switch Card -->
                                 <Border Background="#FFF8F9FA" CornerRadius="8" Padding="20" Margin="0,0,10,10">
                                     <Border.BorderBrush>
-                                        <SolidColorBrush Color="#FF3498DB"/>
+                                        <SolidColorBrush Color="#FF27AE60"/>
                                     </Border.BorderBrush>
                                     <Border.BorderThickness>4,0,0,0</Border.BorderThickness>
                                     <StackPanel>
-                                        <TextBlock Text="Vault Management" FontSize="14" FontWeight="SemiBold" 
+                                        <TextBlock Text="Master Switch" FontSize="14" FontWeight="SemiBold" 
                                                    Foreground="#FF2C5F5F" Margin="0,0,0,8"/>
-                                        <TextBlock Text="Manage folders under protection. Add or remove vault folders and set your default vault location." 
+                                        <TextBlock Text="Control the main protection toggle. Requires password authentication when turning protection off." 
                                                    FontSize="12" Foreground="#FF7F8C8D" TextWrapping="Wrap"/>
                                     </StackPanel>
                                 </Border>
                                 
-                                <!-- Protection Control Card -->
+                                <!-- Vault Selection Card -->
                                 <Border Background="#FFF8F9FA" CornerRadius="8" Padding="20" Margin="10,0,0,10">
                                     <Border.BorderBrush>
                                         <SolidColorBrush Color="#FF3498DB"/>
                                     </Border.BorderBrush>
                                     <Border.BorderThickness>4,0,0,0</Border.BorderThickness>
                                     <StackPanel>
-                                        <TextBlock Text="Protection Control" FontSize="14" FontWeight="SemiBold" 
+                                        <TextBlock Text="Vault Selection" FontSize="14" FontWeight="SemiBold" 
                                                    Foreground="#FF2C5F5F" Margin="0,0,0,8"/>
-                                        <TextBlock Text="Turn DLP on/off with the master switch, and control which actions require password prompts." 
+                                        <TextBlock Text="Select a folder to protect. The application monitors one vault folder at a time and saves your selection." 
                                                    FontSize="12" Foreground="#FF7F8C8D" TextWrapping="Wrap"/>
                                     </StackPanel>
                                 </Border>
                                 
-                                <!-- Exclusions Card -->
+                                <!-- Password Management Card -->
                                 <Border Background="#FFF8F9FA" CornerRadius="8" Padding="20" Margin="0,0,10,10">
                                     <Border.BorderBrush>
-                                        <SolidColorBrush Color="#FF3498DB"/>
+                                        <SolidColorBrush Color="#FFFF9800"/>
                                     </Border.BorderBrush>
                                     <Border.BorderThickness>4,0,0,0</Border.BorderThickness>
                                     <StackPanel>
-                                        <TextBlock Text="Exclusions" FontSize="14" FontWeight="SemiBold" 
+                                        <TextBlock Text="Password Management" FontSize="14" FontWeight="SemiBold" 
                                                    Foreground="#FF2C5F5F" Margin="0,0,0,8"/>
-                                        <TextBlock Text="Allow trusted applications (like backup software) to bypass protection for specific processes." 
+                                        <TextBlock Text="Set and change passwords. Configure password requirements for settings access and protection toggles." 
                                                    FontSize="12" Foreground="#FF7F8C8D" TextWrapping="Wrap"/>
                                     </StackPanel>
                                 </Border>
                                 
-                                <!-- Logging Card -->
+                                <!-- System Tray Settings Card -->
                                 <Border Background="#FFF8F9FA" CornerRadius="8" Padding="20" Margin="10,0,0,10">
                                     <Border.BorderBrush>
-                                        <SolidColorBrush Color="#FF3498DB"/>
+                                        <SolidColorBrush Color="#FF9B59B6"/>
                                     </Border.BorderBrush>
                                     <Border.BorderThickness>4,0,0,0</Border.BorderThickness>
                                     <StackPanel>
-                                        <TextBlock Text="Logging" FontSize="14" FontWeight="SemiBold" 
+                                        <TextBlock Text="System Tray Settings" FontSize="14" FontWeight="SemiBold" 
                                                    Foreground="#FF2C5F5F" Margin="0,0,0,8"/>
-                                        <TextBlock Text="View, export, and manage logs of all protected actions for audit and compliance purposes." 
+                                        <TextBlock Text="Configure tray behavior: minimize to tray, close to tray, start minimized, and notification settings." 
                                                    FontSize="12" Foreground="#FF7F8C8D" TextWrapping="Wrap"/>
                                     </StackPanel>
                                 </Border>
@@ -301,7 +403,7 @@
                                                Foreground="#FF856404" Margin="0,0,0,5"/>
                                     <TextBlock FontSize="12" Foreground="#FF333333">
                                         <Run Text="→" Foreground="#FF27AE60" FontWeight="Bold"/>
-                                        <Run Text="Contact your system administrator or use the support channels below for password reset assistance."/>
+                                        <Run Text="Use the reset password mechanism through the Settings menu if available. If you've lost your Serial Code, contact Taktis Support immediately for assistance with password recovery."/>
                                     </TextBlock>
                                 </StackPanel>
                             </Border>
@@ -317,7 +419,7 @@
                                                Foreground="#FF856404" Margin="0,0,0,5"/>
                                     <TextBlock FontSize="12" Foreground="#FF333333">
                                         <Run Text="→" Foreground="#FF27AE60" FontWeight="Bold"/>
-                                        <Run Text="Use the Master Switch in Protection Control settings. Note that re-enabling requires password authentication."/>
+                                        <Run Text="Click the Master Switch toggle in the main window. You'll need password authentication to turn protection off. Protection can be re-enabled without a password."/>
                                     </TextBlock>
                                 </StackPanel>
                             </Border>
@@ -329,7 +431,7 @@
                                 </Border.BorderBrush>
                                 <Border.BorderThickness>1</Border.BorderThickness>
                                 <StackPanel>
-                                    <TextBlock Text='"I want to check what actions were blocked"' FontSize="14" FontWeight="SemiBold" 
+                                    <TextBlock Text='"I want to check my device activity for the past few days"' FontSize="14" FontWeight="SemiBold" 
                                                Foreground="#FF856404" Margin="0,0,0,5"/>
                                     <TextBlock FontSize="12" Foreground="#FF333333">
                                         <Run Text="→" Foreground="#FF27AE60" FontWeight="Bold"/>
@@ -359,7 +461,7 @@
                                 <StackPanel>
                                     <TextBlock Text="Password prompts appear unexpectedly" FontSize="14" FontWeight="SemiBold" 
                                                Foreground="#FF2C5F5F" Margin="0,0,0,5"/>
-                                    <TextBlock Text="Check if the file or application is trying to access vault folders. Verify vault folder locations in Settings > Vault Management. Consider adding legitimate applications to the exclusions list." 
+                                    <TextBlock Text="Check if the file or application is trying to access your selected vault folder. Verify the vault folder path by clicking 'Change Vault Folder' in the main window. Consider adding trusted applications to the authorized processes list." 
                                                FontSize="12" Foreground="#FF7F8C8D" TextWrapping="Wrap"/>
                                 </StackPanel>
                             </Border>

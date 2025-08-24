@@ -86,6 +86,9 @@ namespace TaktisLiteDLP
         // System Tray Management
         private SystemTrayManager? _systemTrayManager;
         private bool _isExitingFromTray = false;
+        
+        // Bluetooth and USB Registry Blocking (Phase 4: Device Transfer Prevention)
+        private BluetoothAndUSBRegistryManager? _bluetoothUsbRegistryManager;
 
         /// <summary>
         /// Constructor - initializes the main window
@@ -697,8 +700,9 @@ namespace TaktisLiteDLP
         /// <summary>
         /// Reset setup completion status to simulate first-time installation
         /// This temporary button allows testing setup window workflow
+        /// Performs proper cleanup like Window_Closing to restore registry and stop all monitoring
         /// </summary>
-        private void ResetSetup_Click(object sender, RoutedEventArgs e)
+        private async void ResetSetup_Click(object sender, RoutedEventArgs e)
         {
             try
             {
@@ -711,7 +715,12 @@ namespace TaktisLiteDLP
                 
                 if (result == MessageBoxResult.Yes)
                 {
-                    // Reset settings
+                    _logger?.LogEvent("Setup reset initiated - performing full cleanup like application shutdown", "MainWindow", LogLevel.Warning);
+                    
+                    // Perform complete cleanup like Window_Closing method
+                    await PerformCompleteCleanup();
+                    
+                    // Reset settings after cleanup
                     _settingsManager?.ResetAllSettings();
                     
                     // Clear vault backup data
@@ -721,7 +730,7 @@ namespace TaktisLiteDLP
                     _logger?.LogEvent("Setup status reset by user - application will restart in first-time mode", "MainWindow", LogLevel.Warning);
                     
                     // Show message and close
-                    MessageBox.Show("Setup has been reset. Please restart the application.", "Setup Reset Complete", 
+                    MessageBox.Show("Setup has been reset. All monitoring has been stopped and registry settings restored. Please restart the application.", "Setup Reset Complete", 
                                   MessageBoxButton.OK, MessageBoxImage.Information);
                     
                     // Close application
@@ -733,6 +742,54 @@ namespace TaktisLiteDLP
                 _logger?.LogEvent($"Error resetting setup: {ex.Message}", "MainWindow", LogLevel.Error);
                 MessageBox.Show($"Error resetting setup: {ex.Message}", "Reset Error", 
                               MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Performs complete cleanup including registry restoration and monitoring shutdown
+        /// Extracted from Window_Closing for reuse in ResetSetup_Click
+        /// </summary>
+        private async Task PerformCompleteCleanup()
+        {
+            try
+            {
+                _logger?.LogEvent("Starting complete cleanup - stopping all monitoring and restoring registry", "MainWindow");
+                
+                // Phase 1 cleanup: Stop vault monitoring
+                StopVaultWatcher();
+                
+                // Phase 2 cleanup: Stop clipboard and file access monitoring
+                await StopPhase2Monitoring();
+                
+                // Stop file deletion protection
+                StopFileDeletionProtection();
+                
+                // Clear temporary authorizations
+                _temporaryAuthorizations.Clear();
+                
+                // Cleanup system tray
+                if (_systemTrayManager != null)
+                {
+                    try
+                    {
+                        _systemTrayManager.ShowWindowRequested -= OnTrayShowWindowRequested;
+                        _systemTrayManager.ExitApplicationRequested -= OnTrayExitApplicationRequested;
+                        _systemTrayManager.Dispose();
+                        _systemTrayManager = null;
+                        _logger?.LogEvent("System tray manager disposed during cleanup", "MainWindow");
+                    }
+                    catch (Exception trayEx)
+                    {
+                        _logger?.LogEvent($"Error disposing system tray during cleanup: {trayEx.Message}", "MainWindow", LogLevel.Warning);
+                    }
+                }
+                
+                _logger?.LogEvent("Complete cleanup finished successfully", "MainWindow");
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error during complete cleanup: {ex.Message}", "MainWindow", LogLevel.Error);
+                throw;
             }
         }
         
@@ -962,12 +1019,12 @@ namespace TaktisLiteDLP
         /// Implements safe user-mode monitoring avoiding risky system hooks
         /// </summary>
         /// <param name="vaultPath">Vault path to protect</param>
-        private void StartPhase2Monitoring(string vaultPath)
+        private async void StartPhase2Monitoring(string vaultPath)
         {
             try
             {
                 // Stop any existing Phase 2 components first
-                StopPhase2Monitoring();
+                await StopPhase2Monitoring();
                 
                 // Initialize clipboard monitoring (avoid interference with other apps)
                 StartClipboardWatcher(vaultPath);
@@ -980,6 +1037,9 @@ namespace TaktisLiteDLP
                 
                 // Phase 3: Initialize drag and drop detection monitoring
                 StartDragDetector();
+                
+                // Phase 4: Initialize Bluetooth and USB registry blocking
+                await StartBluetoothUsbBlockingAsync();
                 
                 _logger?.LogEvent("Phase 2 monitoring started successfully", "MainWindow");
             }
@@ -1174,10 +1234,53 @@ namespace TaktisLiteDLP
         }
         
         /// <summary>
+        /// Start Bluetooth and USB registry blocking (Phase 4: Device Transfer Prevention)
+        /// Blocks file transfers via Bluetooth and removable USB devices
+        /// </summary>
+        private async Task StartBluetoothUsbBlockingAsync()
+        {
+            try
+            {
+                _bluetoothUsbRegistryManager = new BluetoothAndUSBRegistryManager(_logger);
+                await _bluetoothUsbRegistryManager.EnableBlockingAsync();
+                
+                _logger?.LogEvent("Bluetooth and USB registry blocking enabled successfully", "MainWindow");
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error enabling Bluetooth/USB registry blocking: {ex.Message}", "MainWindow", LogLevel.Error);
+                // Don't throw - this is an optional security feature
+            }
+        }
+        
+        /// <summary>
+        /// Stop Bluetooth and USB registry blocking safely
+        /// Restores original registry settings to allow device transfers
+        /// </summary>
+        private async Task StopBluetoothUsbBlockingAsync()
+        {
+            try
+            {
+                if (_bluetoothUsbRegistryManager != null)
+                {
+                    await _bluetoothUsbRegistryManager.DisableBlockingAsync();
+                    _bluetoothUsbRegistryManager.Dispose();
+                    _bluetoothUsbRegistryManager = null;
+                    
+                    _logger?.LogEvent("Bluetooth and USB registry blocking disabled successfully", "MainWindow");
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error disabling Bluetooth/USB registry blocking: {ex.Message}", "MainWindow", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
         /// Stop all Phase 2 monitoring and clean up resources
         /// Following cleanup guidelines for safe shutdown
         /// </summary>
-        private void StopPhase2Monitoring()
+        private async Task StopPhase2Monitoring()
         {
             // Stop clipboard monitoring
             StopClipboardWatcher();
@@ -1190,6 +1293,9 @@ namespace TaktisLiteDLP
             
             // Stop drag and drop detection monitoring
             StopDragDetector();
+            
+            // Stop Bluetooth and USB registry blocking
+            await StopBluetoothUsbBlockingAsync();
             
             _logger?.LogEvent("Phase 2 monitoring stopped", "MainWindow");
         }
@@ -1555,7 +1661,7 @@ namespace TaktisLiteDLP
         /// <param name="enabled">Whether the master switch is enabled</param>
         private void HandleMasterSwitchChange(bool enabled)
         {
-            Dispatcher.Invoke(() =>
+            Dispatcher.Invoke(async () =>
             {
                 // Update internal toggle state to match settings
                 _masterToggleEnabled = enabled;
@@ -1628,7 +1734,7 @@ namespace TaktisLiteDLP
                     _logger?.LogEvent("Master switch disabled - stopping all monitoring", "MainWindow");
                     
                     StopVaultWatcher();
-                    StopPhase2Monitoring();
+                    await StopPhase2Monitoring();
                     StopFileDeletionProtection();
                     
                     UpdateProtectionStatus(false);
@@ -2309,7 +2415,7 @@ namespace TaktisLiteDLP
         /// </summary>
         /// <param name="sender">The window being closed</param>
         /// <param name="e">Cancel event arguments</param>
-        private void Window_Closing(object sender, System.ComponentModel.CancelEventArgs e)
+        private async void Window_Closing(object sender, System.ComponentModel.CancelEventArgs e)
         {
             try
             {
@@ -2358,7 +2464,7 @@ namespace TaktisLiteDLP
                 StopVaultWatcher();
                 
                 // Phase 2 cleanup: Stop clipboard and file access monitoring
-                StopPhase2Monitoring();
+                await StopPhase2Monitoring();
                 
                 // Stop file deletion protection
                 StopFileDeletionProtection();

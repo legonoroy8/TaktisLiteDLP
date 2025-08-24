@@ -189,6 +189,25 @@ namespace TaktisLiteDLP
             }
         }
 
+        /// <summary>
+        /// Handle mouse left button down on SerialCodeTextBox to select all text
+        /// </summary>
+        private void SerialCodeTextBox_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            try
+            {
+                if (sender is TextBox textBox)
+                {
+                    textBox.SelectAll();
+                    textBox.Focus();
+                }
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"Error selecting text in SerialCodeTextBox: {ex.Message}");
+            }
+        }
+        
         #endregion
 
         #region Page 6: Password Creation

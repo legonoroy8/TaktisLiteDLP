@@ -10,6 +10,9 @@
     <!-- Application icon -->
     <ApplicationIcon>$(MSBuildProjectDirectory)\logo.ico</ApplicationIcon>
     
+    <!-- Application manifest for administrator privileges -->
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    
     <!-- Self-contained deployment settings -->
     <SelfContained>true</SelfContained>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>

@@ -78,7 +78,7 @@
             <Grid Grid.Row="1" Margin="40,20,40,20">
                 
                 <!-- Page 1: Welcome -->
-                <Border Name="Page1" CornerRadius="15" Padding="40" Visibility="Visible">
+                <Border Name="Page1" CornerRadius="15" Padding="45" Visibility="Visible">
                     <Border.Background>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
                             <GradientStop Color="#FFE6F9F9" Offset="0"/>
@@ -91,32 +91,32 @@
                     
                     <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                         <TextBlock Text="🛡️" FontSize="60" HorizontalAlignment="Center" Margin="0,0,0,30"/>
-                        <TextBlock Text="Welcome to Taktis Lite DLP" 
-                                   FontSize="32" 
-                                   FontFamily="Segoe UI Light"
-                                   Foreground="#FF2C5F5F" 
-                                   FontWeight="Light"
-                                   HorizontalAlignment="Center"
-                                   Margin="0,0,0,20" />
-                        <TextBlock Text="Your Enterprise-Grade Data Loss Prevention Solution" 
-                                   FontSize="18" 
-                                   FontFamily="Segoe UI"
-                                   Foreground="#FF4A7A7A" 
-                                   HorizontalAlignment="Center"
-                                   Margin="0,0,0,30" />
-                        <TextBlock Text="Let's get you started with protecting your sensitive files and data." 
-                                   FontSize="14" 
-                                   FontFamily="Segoe UI"
-                                   Foreground="#FF666666" 
-                                   HorizontalAlignment="Center"
-                                   TextWrapping="Wrap"
-                                   TextAlignment="Center"
-                                   MaxWidth="600" />
+                    <TextBlock Text="Welcome to Taktis Lite DLP" 
+                               FontSize="36" 
+                               FontFamily="Segoe UI Light"
+                               Foreground="#FF2C5F5F" 
+                               FontWeight="Light"
+                               HorizontalAlignment="Center"
+                               Margin="0,0,0,22" />
+        <TextBlock Text="Your Minimalist Enterprise-Grade Data Loss Prevention Solution" 
+                   FontSize="20" 
+                   FontFamily="Segoe UI"
+                   Foreground="#FF4A7A7A" 
+                   HorizontalAlignment="Center"
+                   Margin="0,0,0,27" />
+        <TextBlock Text="Let's get you started with protecting your sensitive files and data." 
+                   FontSize="15" 
+                   FontFamily="Segoe UI"
+                   Foreground="#FF666666" 
+                   HorizontalAlignment="Center"
+                   TextWrapping="Wrap"
+                   TextAlignment="Center"
+                   MaxWidth="675" />
                     </StackPanel>
                 </Border>
                 
                 <!-- Page 2: Protection Overview -->
-                <Border Name="Page2" CornerRadius="15" Padding="30" Visibility="Collapsed">
+                <Border Name="Page2" CornerRadius="15" Padding="32" Visibility="Collapsed">
                     <Border.Background>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
                             <GradientStop Color="#FFE6F9F9" Offset="0"/>
@@ -128,23 +128,25 @@
                     </Border.Effect>
                     
                     <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
-                        <TextBlock Text="🔒" FontSize="40" HorizontalAlignment="Center" Margin="0,0,0,20"/>
-                        <TextBlock Text="What Taktis Lite DLP Protects Against" 
-                                   FontSize="22" 
+                        <TextBlock Text="🔒" FontSize="35" HorizontalAlignment="Center" Margin="0,0,0,15"/>
+                        <TextBlock Text="Comprehensive Protection Features" 
+                                   FontSize="25" 
                                    FontFamily="Segoe UI Light"
                                    Foreground="#FF2C5F5F" 
                                    FontWeight="Light"
                                    HorizontalAlignment="Center"
-                                   Margin="0,0,0,25" />
+                                   Margin="0,0,0,20" />
                         
-                        <Grid MaxWidth="750">
+                        <Grid MaxWidth="800">
                             <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="Auto"/>
                             </Grid.RowDefinitions>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="15"/>
+                                <ColumnDefinition Width="16"/>
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
                             
@@ -155,9 +157,9 @@
                                 </Border.Effect>
                                 <StackPanel>
                                     <TextBlock Text="📋 Clipboard Protection" 
-                                               FontSize="14" FontWeight="SemiBold" Foreground="#FF2C5F5F"/>
-                                    <TextBlock Text="Prevents unauthorized copy-paste operations outside your vault."
-                                               FontSize="11" Foreground="#FF666666" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                                               FontSize="15" FontWeight="SemiBold" Foreground="#FF2C5F5F"/>
+                                    <TextBlock Text="Monitors and controls copy-paste operations from protected files."
+                                               FontSize="12" Foreground="#FF666666" Margin="0,4,0,0" TextWrapping="Wrap"/>
                                 </StackPanel>
                             </Border>
                             
@@ -167,36 +169,90 @@
                                     <DropShadowEffect Color="#FF008080" Opacity="0.08" ShadowDepth="1" BlurRadius="3"/>
                                 </Border.Effect>
                                 <StackPanel>
-                                    <TextBlock Text="📁 File Copy Detection" 
-                                               FontSize="14" FontWeight="SemiBold" Foreground="#FF2C5F5F"/>
-                                    <TextBlock Text="Detects and prevents vault files from being copied elsewhere."
-                                               FontSize="11" Foreground="#FF666666" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                                    <TextBlock Text="📁 File Copy Prevention" 
+                                               FontSize="15" FontWeight="SemiBold" Foreground="#FF2C5F5F"/>
+                                    <TextBlock Text="Detects and prevents unauthorized file duplication outside vault."
+                                               FontSize="12" Foreground="#FF666666" Margin="0,4,0,0" TextWrapping="Wrap"/>
                                 </StackPanel>
                             </Border>
                             
                             <!-- Protection Item 3 -->
-                            <Border Grid.Row="1" Grid.Column="0" CornerRadius="10" Background="#FFF8FEFE" Padding="15,12">
+                            <Border Grid.Row="1" Grid.Column="0" CornerRadius="10" Background="#FFF8FEFE" Padding="15,12" Margin="0,0,0,12">
                                 <Border.Effect>
                                     <DropShadowEffect Color="#FF008080" Opacity="0.08" ShadowDepth="1" BlurRadius="3"/>
                                 </Border.Effect>
                                 <StackPanel>
                                     <TextBlock Text="👁️ Access Monitoring" 
-                                               FontSize="14" FontWeight="SemiBold" Foreground="#FF2C5F5F"/>
-                                    <TextBlock Text="Controls which applications can access your protected files."
-                                               FontSize="11" Foreground="#FF666666" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                                               FontSize="15" FontWeight="SemiBold" Foreground="#FF2C5F5F"/>
+                                    <TextBlock Text="Tracks and controls which applications access protected data."
+                                               FontSize="12" Foreground="#FF666666" Margin="0,4,0,0" TextWrapping="Wrap"/>
                                 </StackPanel>
                             </Border>
                             
                             <!-- Protection Item 4 -->
-                            <Border Grid.Row="1" Grid.Column="2" CornerRadius="10" Background="#FFF8FEFE" Padding="15,12">
+                            <Border Grid.Row="1" Grid.Column="2" CornerRadius="10" Background="#FFF8FEFE" Padding="15,12" Margin="0,0,0,12">
                                 <Border.Effect>
                                     <DropShadowEffect Color="#FF008080" Opacity="0.08" ShadowDepth="1" BlurRadius="3"/>
                                 </Border.Effect>
                                 <StackPanel>
-                                    <TextBlock Text="🚨 Real-time Alerts" 
-                                               FontSize="14" FontWeight="SemiBold" Foreground="#FF2C5F5F"/>
-                                    <TextBlock Text="Instant blocking of suspicious data transfer activities."
-                                               FontSize="11" Foreground="#FF666666" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                                    <TextBlock Text="🗂️ File Delete Prevention" 
+                                               FontSize="15" FontWeight="SemiBold" Foreground="#FF2C5F5F"/>
+                                    <TextBlock Text="Protects against accidental or malicious file deletion."
+                                               FontSize="12" Foreground="#FF666666" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </Border>
+                            
+                            <!-- Protection Item 5 -->
+                            <Border Grid.Row="2" Grid.Column="0" CornerRadius="10" Background="#FFF8FEFE" Padding="15,12" Margin="0,0,0,12">
+                                <Border.Effect>
+                                    <DropShadowEffect Color="#FF008080" Opacity="0.08" ShadowDepth="1" BlurRadius="3"/>
+                                </Border.Effect>
+                                <StackPanel>
+                                    <TextBlock Text="🔄 File Move Prevention" 
+                                               FontSize="15" FontWeight="SemiBold" Foreground="#FF2C5F5F"/>
+                                    <TextBlock Text="Blocks unauthorized movement of files outside protected areas."
+                                               FontSize="12" Foreground="#FF666666" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </Border>
+                            
+                            <!-- Protection Item 6 -->
+                            <Border Grid.Row="2" Grid.Column="2" CornerRadius="10" Background="#FFF8FEFE" Padding="15,12" Margin="0,0,0,12">
+                                <Border.Effect>
+                                    <DropShadowEffect Color="#FF008080" Opacity="0.08" ShadowDepth="1" BlurRadius="3"/>
+                                </Border.Effect>
+                                <StackPanel>
+                                    <TextBlock Text="📤 File Upload Protection" 
+                                               FontSize="15" FontWeight="SemiBold" Foreground="#FF2C5F5F"/>
+                                    <TextBlock Text="Prevents uploading protected files through web browsers."
+                                               FontSize="12" Foreground="#FF666666" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </Border>
+                            
+                            <!-- Protection Item 7 -->
+                            <Border Grid.Row="3" Grid.Column="0" CornerRadius="10" Background="#FFF8FEFE" Padding="15,12" Margin="0,0,0,12" Height="85">
+                                <Border.Effect>
+                                    <DropShadowEffect Color="#FF008080" Opacity="0.08" ShadowDepth="1" BlurRadius="3"/>
+                                </Border.Effect>
+                                <StackPanel>
+                                    <TextBlock Text="📸 Screenshot Prevention" 
+                                               FontSize="15" FontWeight="SemiBold" Foreground="#FF2C5F5F"/>
+                                    <TextBlock Text="Blocks unauthorized screen capture of protected content."
+                                               FontSize="12" Foreground="#FF666666" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </Border>
+                            
+                            <!-- Protection Item 8 -->
+                            <Border Grid.Row="3" Grid.Column="2" CornerRadius="10" Background="#FFF8FEFE" Padding="15,12" Height="85">
+                                <Border.Effect>
+                                    <DropShadowEffect Color="#FF008080" Opacity="0.08" ShadowDepth="1" BlurRadius="3"/>
+                                </Border.Effect>
+                                <StackPanel>
+                                    <TextBlock Text="🔌 Bluetooth and Removable" 
+                                               FontSize="15" FontWeight="SemiBold" Foreground="#FF2C5F5F"/>
+                                    <TextBlock Text="Disk Transfer Blocking" 
+                                               FontSize="15" FontWeight="SemiBold" Foreground="#FF2C5F5F" Margin="0,0,0,4"/>
+                                    <TextBlock Text="Blocks file transfers via Bluetooth and removable storage devices."
+                                               FontSize="12" Foreground="#FF666666" TextWrapping="Wrap"/>
                                 </StackPanel>
                             </Border>
                         </Grid>
@@ -204,7 +260,7 @@
                 </Border>
                 
                 <!-- Page 3: Quick Usage Guide -->
-                <Border Name="Page3" CornerRadius="15" Padding="25" Visibility="Collapsed">
+                <Border Name="Page3" CornerRadius="15" Padding="32" Visibility="Collapsed">
                     <Border.Background>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
                             <GradientStop Color="#FFE6F9F9" Offset="0"/>
@@ -218,69 +274,118 @@
                     <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                         <TextBlock Text="🚀" FontSize="32" HorizontalAlignment="Center" Margin="0,0,0,15"/>
                         <TextBlock Text="How to Use Taktis Lite DLP" 
-                                   FontSize="20" 
+                                   FontSize="22" 
                                    FontFamily="Segoe UI Light"
                                    Foreground="#FF2C5F5F" 
                                    FontWeight="Light"
                                    HorizontalAlignment="Center"
-                                   Margin="0,0,0,25" />
+                                   Margin="0,0,0,27" />
                         
-                        <Grid MaxWidth="700">
+                        <Grid MaxWidth="787">
                             <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="Auto"/>
                             </Grid.RowDefinitions>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="20"/>
+                                <ColumnDefinition Width="22"/>
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
                             
                             <!-- Step 1 -->
-                            <Border Grid.Row="0" Grid.Column="0" CornerRadius="10" Background="#FFF8FEFE" Padding="15,12" Margin="0,0,0,12">
+                            <Border Grid.Row="0" Grid.Column="0" CornerRadius="11" Background="#FFF8FEFE" Padding="16,13" Margin="0,0,0,13">
                                 <Border.Effect>
                                     <DropShadowEffect Color="#FF008080" Opacity="0.1" ShadowDepth="2" BlurRadius="5"/>
                                 </Border.Effect>
                                 <StackPanel>
-                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
-                                        <TextBlock Text="1️⃣" FontSize="16" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,7">
+                                        <TextBlock Text="1️⃣" FontSize="18" VerticalAlignment="Center" Margin="0,0,9,0"/>
                                         <TextBlock Text="Select Vault Folder" 
-                                                   FontSize="14" FontWeight="SemiBold" Foreground="#FF2C5F5F" VerticalAlignment="Center"/>
+                                                   FontSize="15" FontWeight="SemiBold" Foreground="#FF2C5F5F" VerticalAlignment="Center"/>
                                     </StackPanel>
                                     <TextBlock Text="1 click to choose a folder as vault - protection starts immediately!"
-                                               FontSize="11" Foreground="#FF666666" TextWrapping="Wrap"/>
+                                               FontSize="12" Foreground="#FF666666" TextWrapping="Wrap"/>
                                 </StackPanel>
                             </Border>
                             
                             <!-- Step 2 -->
-                            <Border Grid.Row="0" Grid.Column="2" CornerRadius="10" Background="#FFF8FEFE" Padding="15,12" Margin="0,0,0,12">
+                            <Border Grid.Row="0" Grid.Column="2" CornerRadius="11" Background="#FFF8FEFE" Padding="16,13" Margin="0,0,0,13">
                                 <Border.Effect>
                                     <DropShadowEffect Color="#FF008080" Opacity="0.1" ShadowDepth="2" BlurRadius="5"/>
                                 </Border.Effect>
                                 <StackPanel>
-                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
-                                        <TextBlock Text="2️⃣" FontSize="16" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,7">
+                                        <TextBlock Text="2️⃣" FontSize="18" VerticalAlignment="Center" Margin="0,0,9,0"/>
                                         <TextBlock Text="Adjust Settings" 
-                                                   FontSize="14" FontWeight="SemiBold" Foreground="#FF2C5F5F" VerticalAlignment="Center"/>
+                                                   FontSize="15" FontWeight="SemiBold" Foreground="#FF2C5F5F" VerticalAlignment="Center"/>
                                     </StackPanel>
                                     <TextBlock Text="Fine-tune protection preferences using the Settings menu."
-                                               FontSize="11" Foreground="#FF666666" TextWrapping="Wrap"/>
+                                               FontSize="12" Foreground="#FF666666" TextWrapping="Wrap"/>
                                 </StackPanel>
                             </Border>
                             
                             <!-- Step 3 -->
-                            <Border Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="3" CornerRadius="10" Background="#FFF8FEFE" Padding="15,12">
+                            <Border Grid.Row="1" Grid.Column="0" CornerRadius="11" Background="#FFF8FEFE" Padding="16,13" Margin="0,0,0,13">
                                 <Border.Effect>
                                     <DropShadowEffect Color="#FF008080" Opacity="0.1" ShadowDepth="2" BlurRadius="5"/>
                                 </Border.Effect>
-                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                                    <TextBlock Text="3️⃣" FontSize="16" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                                    <StackPanel>
+                                <StackPanel>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,7">
+                                        <TextBlock Text="3️⃣" FontSize="18" VerticalAlignment="Center" Margin="0,0,9,0"/>
                                         <TextBlock Text="Get Help When Needed" 
-                                                   FontSize="14" FontWeight="SemiBold" Foreground="#FF2C5F5F"/>
-                                        <TextBlock Text="Use the Help menu for guidance and to contact our support team."
-                                                   FontSize="11" Foreground="#FF666666" TextWrapping="Wrap" HorizontalAlignment="Center"/>
+                                                   FontSize="15" FontWeight="SemiBold" Foreground="#FF2C5F5F" VerticalAlignment="Center"/>
                                     </StackPanel>
+                                    <TextBlock Text="Use the Help menu for guidance and to contact our support team."
+                                               FontSize="12" Foreground="#FF666666" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </Border>
+                            
+                            <!-- Master Toggle Tip -->
+                            <Border Grid.Row="1" Grid.Column="2" CornerRadius="11" Background="#FFF8FEFE" Padding="16,13" Margin="0,0,0,13">
+                                <Border.Effect>
+                                    <DropShadowEffect Color="#FF008080" Opacity="0.1" ShadowDepth="2" BlurRadius="5"/>
+                                </Border.Effect>
+                                <StackPanel>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,7">
+                                        <TextBlock Text="💡" FontSize="18" VerticalAlignment="Center" Margin="0,0,9,0"/>
+                                        <TextBlock Text="Master Toggle Tip" 
+                                                   FontSize="15" FontWeight="SemiBold" Foreground="#FF2C5F5F" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                    <TextBlock Text="Quickly enable or disable all protection features with the master switch in the main window."
+                                               FontSize="12" Foreground="#FF666666" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </Border>
+                            
+                            <!-- System Tray Information -->
+                            <Border Grid.Row="2" Grid.Column="0" CornerRadius="11" Background="#FFF0F8FF" Padding="16,13" Margin="0,0,0,13" BorderBrush="#FF4169E1" BorderThickness="2" Height="120" VerticalAlignment="Top">
+                                <Border.Effect>
+                                    <DropShadowEffect Color="#FF4169E1" Opacity="0.15" ShadowDepth="2" BlurRadius="5"/>
+                                </Border.Effect>
+                                <StackPanel VerticalAlignment="Top">
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,7">
+                                        <TextBlock Text="🖥️" FontSize="18" VerticalAlignment="Center" Margin="0,0,9,0"/>
+                                        <TextBlock Text="System Tray Operation" 
+                                                   FontSize="15" FontWeight="SemiBold" Foreground="#FF1E3A8A" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                    <TextBlock Text="When you close the main window, Taktis Lite DLP continues running in the system tray to maintain protection. Use 'Exit' from the system tray menu to properly close the application."
+                                               FontSize="12" Foreground="#FF374151" TextWrapping="Wrap" FontWeight="Medium"/>
+                                </StackPanel>
+                            </Border>
+                            
+                            <!-- Important Notice for Bulk Operations -->
+                            <Border Grid.Row="2" Grid.Column="2" CornerRadius="11" Background="#FFFEF8E6" Padding="16,13" Margin="0,0,0,13" BorderBrush="#FFFF9800" BorderThickness="2" Height="120" VerticalAlignment="Top">
+                                <Border.Effect>
+                                    <DropShadowEffect Color="#FFFF9800" Opacity="0.15" ShadowDepth="2" BlurRadius="5"/>
+                                </Border.Effect>
+                                <StackPanel VerticalAlignment="Top">
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,7">
+                                        <TextBlock Text="⚠️" FontSize="18" VerticalAlignment="Center" Margin="0,0,9,0"/>
+                                        <TextBlock Text="Bulk File Operations" 
+                                                   FontSize="15" FontWeight="SemiBold" Foreground="#FFFF6F00" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                    <TextBlock Text="Turn off protection when transferring many files. DLP is designed to prevent data leaks, so it may interrupt bulk operations."
+                                               FontSize="12" Foreground="#FF8A5A00" TextWrapping="Wrap" FontWeight="Medium"/>
                                 </StackPanel>
                             </Border>
                         </Grid>
@@ -288,7 +393,7 @@
                 </Border>
                 
                 <!-- Page 4: Password Management Guide -->
-                <Border Name="Page4" CornerRadius="15" Padding="30" Visibility="Collapsed">
+                <Border Name="Page4" CornerRadius="15" Padding="31" Visibility="Collapsed">
                     <Border.Background>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
                             <GradientStop Color="#FFE6F9F9" Offset="0"/>
@@ -300,18 +405,18 @@
                     </Border.Effect>
                     
                     <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
-                        <TextBlock Text="🔐" FontSize="40" HorizontalAlignment="Center" Margin="0,0,0,20"/>
+                        <TextBlock Text="🔐" FontSize="41" HorizontalAlignment="Center" Margin="0,0,0,21"/>
                         <TextBlock Text="Password &amp; Security" 
-                                   FontSize="22" 
+                                   FontSize="23" 
                                    FontFamily="Segoe UI Light"
                                    Foreground="#FF2C5F5F" 
                                    FontWeight="Light"
                                    HorizontalAlignment="Center"
                                    Margin="0,0,0,25" />
                         
-                        <StackPanel MaxWidth="650">
+                        <StackPanel MaxWidth="673">
                             <!-- Important Notice -->
-                            <Border CornerRadius="12" Background="#FFFEF8E6" Padding="20,15" Margin="0,0,0,15" BorderBrush="#FFFF9800" BorderThickness="2">
+                            <Border CornerRadius="13" Background="#FFFEF8E6" Padding="21,15" Margin="0,0,0,15" BorderBrush="#FFFF9800" BorderThickness="2">
                                 <Border.Effect>
                                     <DropShadowEffect Color="#FFFF9800" Opacity="0.15" ShadowDepth="2" BlurRadius="5"/>
                                 </Border.Effect>
@@ -319,7 +424,7 @@
                                     <TextBlock Text="⚠️ IMPORTANT: Password Recovery" 
                                                FontSize="16" FontWeight="Bold" Foreground="#FFFF6F00" HorizontalAlignment="Center"/>
                                     <TextBlock Text="Keep your SERIAL CODE NUMBER safe! You'll need it to recover access if you forget your password."
-                                               FontSize="12" Foreground="#FF8A5A00" Margin="0,6,0,0" TextWrapping="Wrap" 
+                                               FontSize="13" Foreground="#FF8A5A00" Margin="0,6,0,0" TextWrapping="Wrap" 
                                                FontWeight="Medium" HorizontalAlignment="Center" TextAlignment="Center"/>
                                 </StackPanel>
                             </Border>
@@ -332,30 +437,36 @@
                                 </Grid.ColumnDefinitions>
                                 
                                 <!-- Password Management -->
-                                <Border Grid.Column="0" CornerRadius="12" Background="#FFF8FEFE" Padding="18,15">
+                                <Border Grid.Column="0" CornerRadius="13" Background="#FFF8FEFE" Padding="18,17" Height="115">
                                     <Border.Effect>
                                         <DropShadowEffect Color="#FF008080" Opacity="0.1" ShadowDepth="2" BlurRadius="5"/>
                                     </Border.Effect>
                                     <StackPanel>
                                         <TextBlock Text="🔄 Password Management" 
-                                                   FontSize="14" FontWeight="SemiBold" Foreground="#FF2C5F5F"/>
+                                                   FontSize="15" FontWeight="SemiBold" Foreground="#FF2C5F5F" 
+                                                   TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType"/>
                                         <TextBlock Text="Change your password anytime through Settings. Current password required."
-                                                   FontSize="11" Foreground="#FF666666" Margin="0,6,0,0" TextWrapping="Wrap"/>
+                                                   FontSize="12" Foreground="#FF666666" Margin="0,6,0,0" TextWrapping="Wrap" 
+                                                   TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType"/>
                                     </StackPanel>
                                 </Border>
                                 
                                 <!-- Support Contact -->
-                                <Border Grid.Column="2" CornerRadius="12" Background="#FFF8FEFE" Padding="18,15">
+                                <Border Grid.Column="2" CornerRadius="13" Background="#FFF8FEFE" Padding="18,17" Height="115">
                                     <Border.Effect>
                                         <DropShadowEffect Color="#FF008080" Opacity="0.1" ShadowDepth="2" BlurRadius="5"/>
                                     </Border.Effect>
                                     <StackPanel>
                                         <TextBlock Text="📞 Lost Serial Code?" 
-                                                   FontSize="14" FontWeight="SemiBold" Foreground="#FF2C5F5F"/>
+                                                   FontSize="15" FontWeight="SemiBold" Foreground="#FF2C5F5F" 
+                                                   TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType"/>
                                         <StackPanel Margin="0,6,0,0">
-                                            <TextBlock Text="📧 support@taktis.in" FontSize="10" Foreground="#FF4A7A7A"/>
-                                            <TextBlock Text="💬 +62822-9999-8814" FontSize="10" Foreground="#FF4A7A7A" Margin="0,2,0,2"/>
-                                            <TextBlock Text="🌐 taktis.in" FontSize="10" Foreground="#FF4A7A7A"/>
+                                            <TextBlock Text="📧 support@taktis.in" FontSize="11.5" Foreground="#FF4A7A7A" 
+                                                       TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType"/>
+                                            <TextBlock Text="💬 +62822-9999-8814" FontSize="11.5" Foreground="#FF4A7A7A" Margin="0,2,0,2" 
+                                                       TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType"/>
+                                            <TextBlock Text="🌐 taktis.in" FontSize="11.5" Foreground="#FF4A7A7A" 
+                                                       TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType"/>
                                         </StackPanel>
                                     </StackPanel>
                                 </Border>
@@ -365,7 +476,7 @@
                 </Border>
                 
                 <!-- Page 5: Serial Code Verification -->
-                <Border Name="Page5" CornerRadius="15" Padding="30" Visibility="Collapsed">
+                <Border Name="Page5" CornerRadius="15" Padding="31" Visibility="Collapsed">
                     <Border.Background>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
                             <GradientStop Color="#FFE6F9F9" Offset="0"/>
@@ -377,9 +488,9 @@
                     </Border.Effect>
                     
                     <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
-                        <TextBlock Text="🔑" FontSize="36" HorizontalAlignment="Center" Margin="0,0,0,20"/>
+                        <TextBlock Text="🔑" FontSize="37" HorizontalAlignment="Center" Margin="0,0,0,21"/>
                         <TextBlock Text="Enter Your Serial Code" 
-                                   FontSize="22" 
+                                   FontSize="23" 
                                    FontFamily="Segoe UI Light"
                                    Foreground="#FF2C5F5F" 
                                    FontWeight="Light"
@@ -387,32 +498,32 @@
                                    Margin="0,0,0,15" />
                         
                         <TextBlock Text="Enter your SERIAL CODE NUMBER to continue setup and unlock full access." 
-                                   FontSize="14" 
+                                   FontSize="15" 
                                    FontFamily="Segoe UI"
                                    Foreground="#FF666666" 
                                    HorizontalAlignment="Center"
                                    TextWrapping="Wrap"
                                    TextAlignment="Center"
-                                   MaxWidth="500"
-                                   Margin="0,0,0,30" />
+                                   MaxWidth="518"
+                                   Margin="0,0,0,31" />
                         
                         <!-- Serial Code Input -->
-                        <Border CornerRadius="12" Background="#FFF8FEFE" Padding="25,20" MaxWidth="450">
+                        <Border CornerRadius="13" Background="#FFF8FEFE" Padding="25,21" MaxWidth="466">
                             <Border.Effect>
                                 <DropShadowEffect Color="#FF008080" Opacity="0.15" ShadowDepth="3" BlurRadius="10"/>
                             </Border.Effect>
                             
                             <StackPanel>
                                 <TextBlock Text="SERIAL CODE NUMBER" 
-                                           FontSize="12" FontWeight="SemiBold" 
+                                           FontSize="13" FontWeight="SemiBold" 
                                            Foreground="#FF2C5F5F" 
                                            HorizontalAlignment="Center"
-                                           Margin="0,0,0,12"/>
+                                           Margin="0,0,0,13"/>
                                 
                                 <TextBox Name="SerialCodeTextBox" 
                                          FontSize="16" 
                                          FontFamily="Consolas" 
-                                         Height="40"
+                                         Height="41"
                                          HorizontalContentAlignment="Center"
                                          VerticalContentAlignment="Center"
                                          CharacterCasing="Upper"
@@ -423,21 +534,22 @@
                                          Padding="8"
                                          Text="XXXXX-XXXXX-XXXXX-XXXXX-XXXXX"
                                          TextChanged="SerialCodeTextBox_TextChanged"
+                                         MouseLeftButtonDown="SerialCodeTextBox_MouseLeftButtonDown"
                                          Margin="0,0,0,15"/>
                                 
                                 <!-- Error Message -->
                                 <TextBlock Name="SerialCodeErrorMessage" 
                                            Text="❌ Invalid serial code. Please check and try again."
-                                           FontSize="11"
+                                           FontSize="12"
                                            Foreground="#FFDC3545"
                                            HorizontalAlignment="Center"
                                            Visibility="Collapsed"
-                                           Margin="0,0,0,12"/>
+                                           Margin="0,0,0,13"/>
                                 
                                 <!-- Success Message -->
                                 <TextBlock Name="SerialCodeSuccessMessage" 
                                            Text="✅ SERIAL CODE NUMBER is valid"
-                                           FontSize="12"
+                                           FontSize="13"
                                            Foreground="#FF28A745"
                                            HorizontalAlignment="Center"
                                            Visibility="Collapsed"
@@ -446,8 +558,8 @@
                                 <!-- Verify Button -->
                                 <Button Name="VerifySerialCodeButton" 
                                         Content="🔍 Verify Code" 
-                                        Height="40" 
-                                        FontSize="14" FontWeight="SemiBold"
+                                        Height="41" 
+                                        FontSize="15" FontWeight="SemiBold"
                                         BorderThickness="0" 
                                         Cursor="Hand"
                                         Click="VerifySerialCode_Click">
@@ -529,9 +641,9 @@
                     </Border.Effect>
                     
                     <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
-                        <TextBlock Text="🔒" FontSize="36" HorizontalAlignment="Center" Margin="0,0,0,20"/>
+                        <TextBlock Text="🔒" FontSize="37" HorizontalAlignment="Center" Margin="0,0,0,21"/>
                         <TextBlock Text="Create Your Password" 
-                                   FontSize="22" 
+                                   FontSize="23" 
                                    FontFamily="Segoe UI Light"
                                    Foreground="#FF2C5F5F" 
                                    FontWeight="Light"
@@ -539,17 +651,17 @@
                                    Margin="0,0,0,15" />
                         
                         <TextBlock Text="Set up a secure password to protect your authorization settings." 
-                                   FontSize="14" 
+                                   FontSize="15" 
                                    FontFamily="Segoe UI"
                                    Foreground="#FF666666" 
                                    HorizontalAlignment="Center"
                                    TextWrapping="Wrap"
                                    TextAlignment="Center"
-                                   MaxWidth="500"
+                                   MaxWidth="518"
                                    Margin="0,0,0,25" />
                         
                         <!-- Password Input Form -->
-                        <Border CornerRadius="15" Background="#FFF8FEFE" Padding="25,20" MaxWidth="500">
+                        <Border CornerRadius="15" Background="#FFF8FEFE" Padding="25,21" MaxWidth="518">
                             <Border.Effect>
                                 <DropShadowEffect Color="#FF008080" Opacity="0.15" ShadowDepth="3" BlurRadius="10"/>
                             </Border.Effect>
@@ -557,38 +669,38 @@
                             <StackPanel>
                                 <!-- New Password -->
                                 <TextBlock Text="NEW PASSWORD" 
-                                           FontSize="12" FontWeight="SemiBold" 
+                                           FontSize="13" FontWeight="SemiBold" 
                                            Foreground="#FF2C5F5F" 
                                            Margin="0,0,0,8"/>
                                 
                                 <PasswordBox Name="NewPasswordBox" 
-                                             FontSize="14" 
-                                             Height="40"
+                                             FontSize="15" 
+                                             Height="41"
                                              Background="White"
                                              BorderBrush="#FF4A9E9E"
                                              BorderThickness="2"
                                              Padding="10"
-                                             Margin="0,0,0,20"/>
+                                             Margin="0,0,0,21"/>
                                 
                                 <!-- Confirm Password -->
                                 <TextBlock Text="CONFIRM PASSWORD" 
-                                           FontSize="12" FontWeight="SemiBold" 
+                                           FontSize="13" FontWeight="SemiBold" 
                                            Foreground="#FF2C5F5F" 
                                            Margin="0,0,0,8"/>
                                 
                                 <PasswordBox Name="ConfirmPasswordBox" 
-                                             FontSize="14" 
-                                             Height="40"
+                                             FontSize="15" 
+                                             Height="41"
                                              Background="White"
                                              BorderBrush="#FF4A9E9E"
                                              BorderThickness="2"
                                              Padding="10"
-                                             Margin="0,0,0,20"/>
+                                             Margin="0,0,0,21"/>
                                 
                                 <!-- Error Message -->
                                 <TextBlock Name="PasswordErrorMessage" 
                                            Text="❌ Passwords do not match or are empty. Please try again."
-                                           FontSize="12"
+                                           FontSize="13"
                                            Foreground="#FFDC3545"
                                            HorizontalAlignment="Center"
                                            Visibility="Collapsed"
@@ -598,7 +710,7 @@
                                 <!-- Success Message -->
                                 <TextBlock Name="PasswordSuccessMessage" 
                                            Text="✅ Password created successfully! Setup is complete."
-                                           FontSize="12"
+                                           FontSize="13"
                                            Foreground="#FF28A745"
                                            HorizontalAlignment="Center"
                                            Visibility="Collapsed"
@@ -608,7 +720,7 @@
                                 <!-- Create Password Button -->
                                 <Button Name="CreatePasswordButton" 
                                         Content="🔐 Create Password" 
-                                        Height="45" 
+                                        Height="46" 
                                         FontSize="16" FontWeight="SemiBold"
                                         BorderThickness="0" 
                                         Cursor="Hand"
@@ -618,7 +730,7 @@
                                             <Setter Property="Template">
                                                 <Setter.Value>
                                                     <ControlTemplate TargetType="Button">
-                                                        <Border Name="border" CornerRadius="20" BorderThickness="0" Padding="30,0">
+                                                        <Border Name="border" CornerRadius="21" BorderThickness="0" Padding="31,0">
                                                             <Border.Background>
                                                                 <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
                                                                     <GradientStop Color="#FF80D0D0" Offset="0"/>
