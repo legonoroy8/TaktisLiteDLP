@@ -20,7 +20,7 @@ namespace TaktisLiteDLP
     {
         #region Win32 & constants (minimal)
 
-        private const int WH_MOUSE_LL   = 14;
+        private const int WH_MOUSE_LL    = 14;
         private const int WM_LBUTTONDOWN = 0x0201;
         private const int WM_LBUTTONUP   = 0x0202;
         private const int WM_MOUSEMOVE   = 0x0200;
@@ -29,9 +29,14 @@ namespace TaktisLiteDLP
         private const uint INPUT_KEYBOARD = 1;
         private const uint KEYEVENTF_KEYUP = 0x0002;
 
-        private const int HoldMillis = 500; // hold threshold before we decide
+        // Lower hold; we’ll also fast-trigger as soon as pointer moves beyond drag threshold
+        private const int HoldMillis = 220;
 
         private const uint GA_ROOT = 2;
+
+        // System drag slop metrics
+        private const int SM_CXDRAG = 68;
+        private const int SM_CYDRAG = 69;
 
         [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll", SetLastError = true)] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
@@ -45,6 +50,7 @@ namespace TaktisLiteDLP
         [DllImport("user32.dll")] private static extern bool IsChild(IntPtr hWndParent, IntPtr hWnd);
         [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(POINT pt);
         [DllImport("user32.dll", SetLastError = true)] private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+        [DllImport("user32.dll")] private static extern int GetSystemMetrics(int nIndex);
 
         private delegate IntPtr LowLevelMouseProc(int nCode, IntPtr wParam, IntPtr lParam);
 
@@ -99,6 +105,9 @@ namespace TaktisLiteDLP
         private volatile bool _blockMovesUntilUp = false;
         private CancellationTokenSource _holdCts;
 
+        // Evaluate-once flag per press (0 = not started, 1 = started)
+        private int _decisionFlag = 0;
+
         // Cached foreground/root + mouse point
         private POINT _mouseDownPoint;
         private IntPtr _mouseDownRootHwnd = IntPtr.Zero;
@@ -119,6 +128,9 @@ namespace TaktisLiteDLP
         private DateTime _lastPathWhen = DateTime.MinValue;
         private const int PathCacheMs = 200;
 
+        // Cached system drag thresholds
+        private int _dragDx, _dragDy;
+
         #endregion
 
         #region Ctor / Hook
@@ -128,6 +140,10 @@ namespace TaktisLiteDLP
             _mainWindow = mainWindow ?? throw new ArgumentNullException(nameof(mainWindow));
             _logger = logger ?? throw new ArgumentNullException(nameof(logger));
             _mouseProc = MouseHookCallback;
+
+            // Cache system drag thresholds once
+            _dragDx = Math.Max(4, GetSystemMetrics(SM_CXDRAG));
+            _dragDy = Math.Max(4, GetSystemMetrics(SM_CYDRAG));
 
             InitializeHook();
         }
@@ -179,6 +195,9 @@ namespace TaktisLiteDLP
                     _childAtMouseDown = child;
                     _mouseDownRootHwnd = child != IntPtr.Zero ? GetAncestor(child, GA_ROOT) : IntPtr.Zero;
 
+                    // Evaluate-once guard reset for this press
+                    Interlocked.Exchange(ref _decisionFlag, 0);
+
                     // Capture item label under cursor: ListItem/DataItem ancestor best-effort
                     try
                     {
@@ -192,6 +211,19 @@ namespace TaktisLiteDLP
                 {
                     if (_lButtonDown && _blockMovesUntilUp && _dragSourceIsProtected)
                         return (IntPtr)1; // swallow move while blocking
+
+                    // EARLY TRIGGER: if pointer moved beyond system drag threshold, evaluate now
+                    if (_lButtonDown && _decisionFlag == 0)
+                    {
+                        var hs = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
+                        int dx = Math.Abs(hs.pt.X - _mouseDownPoint.X);
+                        int dy = Math.Abs(hs.pt.Y - _mouseDownPoint.Y);
+                        if (dx >= _dragDx || dy >= _dragDy)
+                        {
+                            if (Interlocked.Exchange(ref _decisionFlag, 1) == 0)
+                                StartDecisionAsync(); // fire immediately, don’t wait for HoldMillis
+                        }
+                    }
                 }
                 else if (msg == WM_LBUTTONUP)
                 {
@@ -220,7 +252,7 @@ namespace TaktisLiteDLP
             _holdCts = new CancellationTokenSource();
             var token = _holdCts.Token;
 
-            // Fire after HoldMillis; we evaluate selection-based source then
+            // Timed fallback in case the user “press-holds” without moving
             Task.Run(async () =>
             {
                 try
@@ -228,6 +260,26 @@ namespace TaktisLiteDLP
                     await Task.Delay(HoldMillis, token);
                     if (token.IsCancellationRequested || !_lButtonDown) return;
 
+                    // Has the early decision started already?
+                    if (Interlocked.Exchange(ref _decisionFlag, 1) != 0) return;
+
+                    StartDecisionAsync();
+                }
+                catch (OperationCanceledException) { /* normal */ }
+                catch (Exception ex)
+                {
+                    _logger.LogEvent($"Hold timer error: {ex.Message}", "ProtectedFolderDragDetector", LogLevel.Error);
+                }
+            }, token);
+        }
+
+        private void StartDecisionAsync()
+        {
+            // Fire-and-forget; all COM/UIA is read-only
+            Task.Run(() =>
+            {
+                try
+                {
                     // Get the exact dragged item's path (single file/folder path)
                     var draggedPath = GetDraggedItemPath();
                     _logger.LogEvent($"Hold: dragged item path = '{draggedPath ?? "<null>"}'", "ProtectedFolderDragDetector", LogLevel.Info);
@@ -239,14 +291,13 @@ namespace TaktisLiteDLP
                     _logger.LogEvent($"Hold: selection-based source = '{_dragSourcePathAtHold ?? "<null>"}'",
                         "ProtectedFolderDragDetector", LogLevel.Info);
 
-                    // NEW: If we could not resolve any path at all, deny by policy (fail-closed).
+                    // Fail-closed if unknown
                     if (string.IsNullOrEmpty(_dragSourcePathAtHold))
                     {
                         _logger.LogEvent("No path resolved → deny by policy (blocking drag).", "ProtectedFolderDragDetector", LogLevel.Warning);
-                        _dragSourceIsProtected = true;       // so WM_MOUSEMOVE is swallowed
+                        _dragSourceIsProtected = true;
                         SendEscapeKey();                      // cancel the in-flight drag
-                        _blockMovesUntilUp = true;
-                        // Optional: prompt user; pass a placeholder source label
+                        _blockMovesUntilUp = true;            // swallow further moves
                         _mainWindow.Dispatcher.BeginInvoke(DispatcherPriority.Normal,
                             new Action(() => ShowDragAuthorizationDialog("<unknown source>")));
                         return;
@@ -276,12 +327,11 @@ namespace TaktisLiteDLP
                         _logger.LogEvent("Unprotected path → allow drag.", "ProtectedFolderDragDetector", LogLevel.Info);
                     }
                 }
-                catch (OperationCanceledException) { /* normal */ }
                 catch (Exception ex)
                 {
-                    _logger.LogEvent($"Hold timer error: {ex.Message}", "ProtectedFolderDragDetector", LogLevel.Error);
+                    _logger.LogEvent($"Decision error: {ex.Message}", "ProtectedFolderDragDetector", LogLevel.Error);
                 }
-            }, token);
+            });
         }
 
         private void HandleLeftButtonUp()
@@ -291,6 +341,9 @@ namespace TaktisLiteDLP
             _mouseDownRootHwnd = IntPtr.Zero;
             _childAtMouseDown  = IntPtr.Zero;
             _uiItemNameAtDown  = null;
+
+            // Reset decision guard
+            Interlocked.Exchange(ref _decisionFlag, 0);
 
             try { _holdCts?.Cancel(); _holdCts?.Dispose(); } catch { }
             _holdCts = null;
@@ -392,7 +445,7 @@ namespace TaktisLiteDLP
         }
 
         // Pick the Explorer tab that actually owns the control we clicked, using strong signals.
-        // Now includes strongest signal: the tab whose selection/focused item name matches the UI item under cursor.
+        // Includes: child HWND ownership, geometry, selection/focused match to UI item, and tab label hinting.
         private bool PickBestExplorerTab(IntPtr rootExplorerHwnd, out dynamic bestWindow)
         {
             bestWindow = null;
@@ -462,9 +515,7 @@ namespace TaktisLiteDLP
                                 }
                             }
 
-                            // Cleanup FolderItems collection if COM
                             SafeRelease(sel);
-                            // doc is disp interface; no need to release explicitly; but safe anyway
                             SafeRelease(doc);
                         }
                         catch { /* best-effort */ }
@@ -526,7 +577,6 @@ namespace TaktisLiteDLP
                         var sel = sp.Current.GetSelection();
                         if (sel != null && sel.Length > 0) return sel[0].Current.Name;
                     }
-                    // else fall back to scanning TabItem with retries (your current code)
 
                     // Use ControlView first
                     var tabItems = root.FindAll(
@@ -538,7 +588,6 @@ namespace TaktisLiteDLP
                         var ti = tabItems[i];
                         try
                         {
-                            // Ignore overlays: If the element or its parent chain includes "PopupHost" or is IsOffscreen, skip it
                             if (IsOverlayElement(ti)) continue;
 
                             if (ti.TryGetCurrentPattern(UIA.SelectionItemPattern.Pattern, out var siObj))
@@ -551,7 +600,7 @@ namespace TaktisLiteDLP
                         catch { }
                     }
 
-                    // Use RawView fallback if ControlView misses (sometimes the selected TabItem exists only in RawView while animating)
+                    // RawView fallback
                     try
                     {
                         var rawWalker = UIA.TreeWalker.RawViewWalker;
@@ -562,7 +611,6 @@ namespace TaktisLiteDLP
                         {
                             try
                             {
-                                // Ignore overlays: If the element or its parent chain includes "PopupHost" or is IsOffscreen, skip it
                                 if (IsOverlayElement(ti)) continue;
 
                                 if (ti.TryGetCurrentPattern(UIA.SelectionItemPattern.Pattern, out var siObj))
@@ -591,20 +639,18 @@ namespace TaktisLiteDLP
             {
                 var current = element;
                 var walker = UIA.TreeWalker.RawViewWalker;
-                
+
                 while (current != null)
                 {
                     try
                     {
-                        // Check if IsOffscreen
                         if (current.Current.IsOffscreen) return true;
-                        
-                        // Check if ClassName contains "PopupHost"
+
                         string className = current.Current.ClassName;
                         if (!string.IsNullOrEmpty(className) && className.Contains("PopupHost")) return true;
                     }
                     catch { }
-                    
+
                     current = walker.GetParent(current);
                 }
             }
@@ -619,13 +665,11 @@ namespace TaktisLiteDLP
 
             try
             {
-                // Check if this element is a TabItem
                 if (element.Current.ControlType == UIA.ControlType.TabItem)
                 {
                     tabItems.Add(element);
                 }
 
-                // Recursively check children
                 var child = walker.GetFirstChild(element);
                 while (child != null)
                 {
@@ -743,7 +787,7 @@ namespace TaktisLiteDLP
                         IntPtr hwnd = new IntPtr(TryGet(() => (long)w.HWND));
                         if (hwnd == IntPtr.Zero) continue;
 
-                        // Filter by frame robustly: GetAncestor(w.HWND, GA_ROOT) == rootFrameHwnd || IsChild(rootFrameHwnd, w.HWND)
+                        // Filter by frame robustly
                         var root = GetAncestor(hwnd, GA_ROOT);
                         if (root != rootExplorerHwnd && !IsChild(rootExplorerHwnd, hwnd))
                             continue;
@@ -765,10 +809,8 @@ namespace TaktisLiteDLP
                             string path = null;
                             try
                             {
-                                // Prefer w.Document?.Folder?.Self?.Path
                                 path = TryGet(() => (string)item.Path);
-                                
-                                // If null, convert w.LocationURL (file:///…) to local path
+
                                 if (string.IsNullOrEmpty(path))
                                 {
                                     string locationUrl = TryGet(() => (string)w.LocationURL);
@@ -776,8 +818,8 @@ namespace TaktisLiteDLP
                                     {
                                         try
                                         {
-                                            path = Uri.UnescapeDataString(locationUrl.Substring(8)); // Remove "file:///"
-                                            path = path.Replace('/', '\\'); // Convert to Windows path separators
+                                            path = Uri.UnescapeDataString(locationUrl.Substring(8));
+                                            path = path.Replace('/', '\\');
                                         }
                                         catch { }
                                     }
@@ -785,12 +827,10 @@ namespace TaktisLiteDLP
                             }
                             catch { }
 
-                            // Skip virtual views unless you need them: If path doesn't pass LooksLikeFsPath, keep but mark as virtual
                             if (!string.IsNullOrEmpty(path))
                             {
                                 if (LooksLikeFsPath(path))
                                     result.Add(path);
-                                // Could add virtual path handling here if needed in the future
                             }
 
                             try { if (item != null && Marshal.IsComObject(item)) Marshal.ReleaseComObject(item); } catch { }
