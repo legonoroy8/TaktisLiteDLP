@@ -239,6 +239,19 @@ namespace TaktisLiteDLP
                     _logger.LogEvent($"Hold: selection-based source = '{_dragSourcePathAtHold ?? "<null>"}'",
                         "ProtectedFolderDragDetector", LogLevel.Info);
 
+                    // NEW: If we could not resolve any path at all, deny by policy (fail-closed).
+                    if (string.IsNullOrEmpty(_dragSourcePathAtHold))
+                    {
+                        _logger.LogEvent("No path resolved → deny by policy (blocking drag).", "ProtectedFolderDragDetector", LogLevel.Warning);
+                        _dragSourceIsProtected = true;       // so WM_MOUSEMOVE is swallowed
+                        SendEscapeKey();                      // cancel the in-flight drag
+                        _blockMovesUntilUp = true;
+                        // Optional: prompt user; pass a placeholder source label
+                        _mainWindow.Dispatcher.BeginInvoke(DispatcherPriority.Normal,
+                            new Action(() => ShowDragAuthorizationDialog("<unknown source>")));
+                        return;
+                    }
+
                     _dragSourceIsProtected = IsPathProtected(_dragSourcePathAtHold);
 
                     if (_dragSourceIsProtected)
@@ -369,6 +382,15 @@ namespace TaktisLiteDLP
         private static T SafeGet<T>(Func<T> f) { try { return f(); } catch { return default; } }
         private static void SafeRelease(object o) { try { if (o != null && Marshal.IsComObject(o)) Marshal.ReleaseComObject(o); } catch { } }
 
+        static T TryGet<T>(Func<T> f)
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                try { return f(); } catch { Thread.Sleep(40); }
+            }
+            return default;
+        }
+
         // Pick the Explorer tab that actually owns the control we clicked, using strong signals.
         // Now includes strongest signal: the tab whose selection/focused item name matches the UI item under cursor.
         private bool PickBestExplorerTab(IntPtr rootExplorerHwnd, out dynamic bestWindow)
@@ -484,7 +506,7 @@ namespace TaktisLiteDLP
             }
         }
 
-        // Best-effort: read the currently selected tab label, with tiny retries to survive animations.
+        // Best-effort: read the currently selected tab label, with retries to survive Win11 tab animations/overlays.
         private string GetSelectedTabName(IntPtr hwnd)
         {
             const int tries = 3;
@@ -495,6 +517,18 @@ namespace TaktisLiteDLP
                     var root = UIA.AutomationElement.FromHandle(hwnd);
                     if (root == null) return null;
 
+                    // Prefer SelectionPattern on the Tab container (parent of TabItems)
+                    var tab = root.FindFirst(UIA.TreeScope.Descendants,
+                        new UIA.PropertyCondition(UIA.AutomationElement.ControlTypeProperty, UIA.ControlType.Tab));
+                    if (tab != null && tab.TryGetCurrentPattern(UIA.SelectionPattern.Pattern, out var spObj))
+                    {
+                        var sp = (UIA.SelectionPattern)spObj;
+                        var sel = sp.Current.GetSelection();
+                        if (sel != null && sel.Length > 0) return sel[0].Current.Name;
+                    }
+                    // else fall back to scanning TabItem with retries (your current code)
+
+                    // Use ControlView first
                     var tabItems = root.FindAll(
                         UIA.TreeScope.Descendants,
                         new UIA.PropertyCondition(UIA.AutomationElement.ControlTypeProperty, UIA.ControlType.TabItem));
@@ -504,6 +538,9 @@ namespace TaktisLiteDLP
                         var ti = tabItems[i];
                         try
                         {
+                            // Ignore overlays: If the element or its parent chain includes "PopupHost" or is IsOffscreen, skip it
+                            if (IsOverlayElement(ti)) continue;
+
                             if (ti.TryGetCurrentPattern(UIA.SelectionItemPattern.Pattern, out var siObj))
                             {
                                 var sel = (UIA.SelectionItemPattern)siObj;
@@ -513,12 +550,90 @@ namespace TaktisLiteDLP
                         }
                         catch { }
                     }
+
+                    // Use RawView fallback if ControlView misses (sometimes the selected TabItem exists only in RawView while animating)
+                    try
+                    {
+                        var rawWalker = UIA.TreeWalker.RawViewWalker;
+                        var rawTabItems = new List<UIA.AutomationElement>();
+                        CollectTabItemsFromRawView(root, rawWalker, rawTabItems);
+
+                        foreach (var ti in rawTabItems)
+                        {
+                            try
+                            {
+                                // Ignore overlays: If the element or its parent chain includes "PopupHost" or is IsOffscreen, skip it
+                                if (IsOverlayElement(ti)) continue;
+
+                                if (ti.TryGetCurrentPattern(UIA.SelectionItemPattern.Pattern, out var siObj))
+                                {
+                                    var sel = (UIA.SelectionItemPattern)siObj;
+                                    if (sel.Current.IsSelected)
+                                        return ti.Current.Name;
+                                }
+                            }
+                            catch { }
+                        }
+                    }
+                    catch { }
                 }
                 catch { }
 
-                Thread.Sleep(60); // small settle time before retry
+                Thread.Sleep(50); // ~150 ms total over 3 tries
             }
             return null;
+        }
+
+        // Helper to ignore overlays: check if element or its parent chain includes "PopupHost" or is IsOffscreen
+        private bool IsOverlayElement(UIA.AutomationElement element)
+        {
+            try
+            {
+                var current = element;
+                var walker = UIA.TreeWalker.RawViewWalker;
+                
+                while (current != null)
+                {
+                    try
+                    {
+                        // Check if IsOffscreen
+                        if (current.Current.IsOffscreen) return true;
+                        
+                        // Check if ClassName contains "PopupHost"
+                        string className = current.Current.ClassName;
+                        if (!string.IsNullOrEmpty(className) && className.Contains("PopupHost")) return true;
+                    }
+                    catch { }
+                    
+                    current = walker.GetParent(current);
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        // Recursively collect TabItems from RawView
+        private void CollectTabItemsFromRawView(UIA.AutomationElement element, UIA.TreeWalker walker, List<UIA.AutomationElement> tabItems)
+        {
+            if (element == null) return;
+
+            try
+            {
+                // Check if this element is a TabItem
+                if (element.Current.ControlType == UIA.ControlType.TabItem)
+                {
+                    tabItems.Add(element);
+                }
+
+                // Recursively check children
+                var child = walker.GetFirstChild(element);
+                while (child != null)
+                {
+                    CollectTabItemsFromRawView(child, walker, tabItems);
+                    child = walker.GetNextSibling(child);
+                }
+            }
+            catch { }
         }
 
         // Try to find the item name (ListItem/DataItem) at the given screen point by walking up the UIA tree.
@@ -601,10 +716,12 @@ namespace TaktisLiteDLP
 
         /// <summary>
         /// Read file/folder paths of current selection from the given Explorer window.
+        /// Always return the full, correct set of tabs that belong to this one Explorer window.
         /// </summary>
         private List<string> GetCurrentSelectionPaths(IntPtr rootExplorerHwnd)
         {
             var result = new List<string>();
+            var seenHwnds = new HashSet<IntPtr>();
             dynamic shell = null;
             dynamic windows = null;
             try
@@ -619,46 +736,81 @@ namespace TaktisLiteDLP
                 {
                     try
                     {
-                        string fullName = (string)w.FullName;
-                        if (!fullName.EndsWith("explorer.exe", StringComparison.OrdinalIgnoreCase))
+                        string fullName = TryGet(() => (string)w.FullName);
+                        if (string.IsNullOrEmpty(fullName) || !fullName.EndsWith("explorer.exe", StringComparison.OrdinalIgnoreCase))
                             continue;
 
-                        IntPtr hwnd = new IntPtr((long)w.HWND);
+                        IntPtr hwnd = new IntPtr(TryGet(() => (long)w.HWND));
+                        if (hwnd == IntPtr.Zero) continue;
 
-                        // Match this top-level Explorer
+                        // Filter by frame robustly: GetAncestor(w.HWND, GA_ROOT) == rootFrameHwnd || IsChild(rootFrameHwnd, w.HWND)
                         var root = GetAncestor(hwnd, GA_ROOT);
                         if (root != rootExplorerHwnd && !IsChild(rootExplorerHwnd, hwnd))
                             continue;
 
+                        // De-dup by HWND
+                        if (!seenHwnds.Add(hwnd)) continue;
+
                         // SelectedItems() returns FolderItems
-                        var doc = w.Document;
-                        var selected = doc?.SelectedItems();
+                        var doc = TryGet(() => w.Document);
+                        var selected = TryGet(() => doc?.SelectedItems());
                         if (selected == null) continue;
 
-                        int count = (int)selected.Count;
+                        int count = TryGet(() => (int)selected.Count);
                         for (int i = 0; i < count; i++)
                         {
-                            var item = selected.Item(i);
+                            var item = TryGet(() => selected.Item(i));
+                            if (item == null) continue;
+
                             string path = null;
-                            try { path = (string)item.Path; } catch { }
-                            if (!string.IsNullOrEmpty(path) && LooksLikeFsPath(path))
-                                result.Add(path);
-                            try { if (item != null) Marshal.ReleaseComObject(item); } catch { }
+                            try
+                            {
+                                // Prefer w.Document?.Folder?.Self?.Path
+                                path = TryGet(() => (string)item.Path);
+                                
+                                // If null, convert w.LocationURL (file:///…) to local path
+                                if (string.IsNullOrEmpty(path))
+                                {
+                                    string locationUrl = TryGet(() => (string)w.LocationURL);
+                                    if (!string.IsNullOrEmpty(locationUrl) && locationUrl.StartsWith("file:///", StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        try
+                                        {
+                                            path = Uri.UnescapeDataString(locationUrl.Substring(8)); // Remove "file:///"
+                                            path = path.Replace('/', '\\'); // Convert to Windows path separators
+                                        }
+                                        catch { }
+                                    }
+                                }
+                            }
+                            catch { }
+
+                            // Skip virtual views unless you need them: If path doesn't pass LooksLikeFsPath, keep but mark as virtual
+                            if (!string.IsNullOrEmpty(path))
+                            {
+                                if (LooksLikeFsPath(path))
+                                    result.Add(path);
+                                // Could add virtual path handling here if needed in the future
+                            }
+
+                            try { if (item != null && Marshal.IsComObject(item)) Marshal.ReleaseComObject(item); } catch { }
                         }
-                        break; // matched our window; stop scanning others
+
+                        try { if (selected != null && Marshal.IsComObject(selected)) Marshal.ReleaseComObject(selected); } catch { }
+                        try { if (doc != null && Marshal.IsComObject(doc)) Marshal.ReleaseComObject(doc); } catch { }
                     }
                     catch { /* ignore this window */ }
                     finally
                     {
-                        try { if (w != null) Marshal.ReleaseComObject(w); } catch { }
+                        try { if (w != null && Marshal.IsComObject(w)) Marshal.ReleaseComObject(w); } catch { }
                     }
                 }
             }
             catch { /* COM not available / denied */ }
             finally
             {
-                try { if (windows != null) Marshal.ReleaseComObject(windows); } catch { }
-                try { if (shell != null) Marshal.ReleaseComObject(shell); } catch { }
+                try { if (windows != null && Marshal.IsComObject(windows)) Marshal.ReleaseComObject(windows); } catch { }
+                try { if (shell != null && Marshal.IsComObject(shell)) Marshal.ReleaseComObject(shell); } catch { }
             }
             return result;
         }
