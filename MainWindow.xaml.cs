@@ -38,8 +38,8 @@ namespace TaktisLiteDLP
         private int _clipboardViolationCount = 0;
         private int _fileAccessViolationCount = 0;
         
-        // File Deletion Protection
-        private FileSystemDeleteDetector? _deleteDetector;
+        // Unified File Operation Detection (replaces separate delete and move detectors)
+        private FileSystemOperationDetector? _fileOperationDetector;
         private VaultConfiguringProgressDialog? _progressDialog;
         private GitLikeBackupManager? _gitBackupManager;
         
@@ -47,7 +47,7 @@ namespace TaktisLiteDLP
         private string? _lastConfiguredVaultPath;
         private bool _vaultConfigurationCompleted = false;
         
-        // Coordination between move and delete detectors to prevent double flagging
+        // Legacy coordination code (kept for FileAccessInterceptor compatibility)
         private readonly HashSet<string> _recentMoveOperations = new HashSet<string>();
         private readonly object _moveDeleteCoordinationLock = new object();
         
@@ -369,11 +369,7 @@ namespace TaktisLiteDLP
                         else
                         {
                             // Start deletion protection without progress dialog if already configured
-                            _deleteDetector = new FileSystemDeleteDetector(_selectedVaultPath, _logger);
-                            _deleteDetector.FileDeleteAttempted += OnFileDeleteAttempted;
-                            _deleteDetector.BackupCreated += OnBackupCreated;
-                            _deleteDetector.BackupRestored += OnBackupRestored;
-                            _ = Task.Run(async () => await _deleteDetector.StartProtectionAsync(null));
+                            StartUnifiedDetectorWithoutDialog(_selectedVaultPath);
                         }
                         
                         _logger?.LogEvent($"Vault monitoring automatically resumed for: {lastVaultPath}", "MainWindow");
@@ -1679,7 +1675,7 @@ namespace TaktisLiteDLP
                         // Check if monitoring components are already active to prevent redundant starts
                         bool vaultWatcherActive = _vaultWatcher != null;
                         bool phase2MonitoringActive = _clipboardWatcher != null || _fileAccessInterceptor != null;
-                        bool deletionProtectionActive = _deleteDetector != null;
+                        bool operationProtectionActive = _fileOperationDetector != null;
                         
                         if (!vaultWatcherActive)
                         {
@@ -1691,8 +1687,8 @@ namespace TaktisLiteDLP
                             StartPhase2Monitoring(_selectedVaultPath);
                         }
                         
-                        // Only start file deletion protection if it's not already active AND vault needs configuration
-                        if (!deletionProtectionActive)
+                        // Only start file operation protection if it's not already active AND vault needs configuration
+                        if (!operationProtectionActive)
                         {
                             // Check if vault configuration is needed
                             bool needsVaultConfiguration = !_vaultConfigurationCompleted || 
@@ -1705,11 +1701,7 @@ namespace TaktisLiteDLP
                             else
                             {
                                 // Start without progress dialog if already configured
-                                _deleteDetector = new FileSystemDeleteDetector(_selectedVaultPath, _logger);
-                                _deleteDetector.FileDeleteAttempted += OnFileDeleteAttempted;
-                                _deleteDetector.BackupCreated += OnBackupCreated;
-                                _deleteDetector.BackupRestored += OnBackupRestored;
-                                _ = Task.Run(async () => await _deleteDetector.StartProtectionAsync(null));
+                                StartUnifiedDetectorWithoutDialog(_selectedVaultPath);
                             }
                         }
                         
@@ -1772,11 +1764,54 @@ namespace TaktisLiteDLP
         
         #endregion
         
+        #region Unified File Operation Detection Methods
+        
+        /// <summary>
+        /// Starts the unified file operation detector without showing progress dialog
+        /// Used when vault is already configured and no progress dialog is needed
+        /// </summary>
+        /// <param name="vaultPath">Vault path to protect</param>
+        private async void StartUnifiedDetectorWithoutDialog(string vaultPath)
+        {
+            try
+            {
+                _logger?.LogEvent($"Starting unified file operation detector without dialog for vault: {vaultPath}", "MainWindow");
+                
+                // Initialize the unified file system operation detector
+                _fileOperationDetector = new FileSystemOperationDetector(vaultPath, _logger);
+                
+                // Subscribe to unified operation events
+                _fileOperationDetector.MoveOperationDetected += OnMoveOperationDetected;
+                _fileOperationDetector.DeleteOperationDetected += OnDeleteOperationDetected;
+                _fileOperationDetector.BackupCreated += OnBackupCreated;
+                _fileOperationDetector.BackupRestored += OnBackupRestored;
+                _fileOperationDetector.FileRestored += OnFileRestored;
+                
+                // Start monitoring without progress dialog
+                bool success = await _fileOperationDetector.StartMonitoringAsync(null);
+                
+                if (success)
+                {
+                    _logger?.LogEvent("Unified file operation detector started successfully (no dialog)", "MainWindow");
+                }
+                else
+                {
+                    _logger?.LogEvent("Failed to start unified file operation detector (no dialog)", "MainWindow", LogLevel.Error);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error starting unified detector without dialog: {ex.Message}", "MainWindow", LogLevel.Error);
+            }
+        }
+        
+        #endregion
+        
         #region File Deletion Protection Integration
         
         /// <summary>
-        /// Starts file deletion protection with progress dialog feedback
-        /// This initializes the backup system and deletion monitoring
+        /// Starts unified file operation protection with progress dialog feedback
+        /// This initializes the backup system, deletion and move monitoring
         /// </summary>
         /// <param name="vaultPath">Path of the vault to protect</param>
         private async Task StartFileDeletionProtectionAsync(string vaultPath)
@@ -1791,18 +1826,20 @@ namespace TaktisLiteDLP
                     _progressDialog.Show();
                 });
                 
-                _logger?.LogEvent($"Starting file deletion protection for vault: {vaultPath}", "MainWindow");
+                _logger?.LogEvent($"Starting unified file operation protection for vault: {vaultPath}", "MainWindow");
                 
-                // Initialize the file system delete detector
-                _deleteDetector = new FileSystemDeleteDetector(vaultPath, _logger);
+                // Initialize the unified file system operation detector
+                _fileOperationDetector = new FileSystemOperationDetector(vaultPath, _logger);
                 
-                // Subscribe to deletion events
-                _deleteDetector.FileDeleteAttempted += OnFileDeleteAttempted;
-                _deleteDetector.BackupCreated += OnBackupCreated;
-                _deleteDetector.BackupRestored += OnBackupRestored;
+                // Subscribe to unified operation events
+                _fileOperationDetector.MoveOperationDetected += OnMoveOperationDetected;
+                _fileOperationDetector.DeleteOperationDetected += OnDeleteOperationDetected;
+                _fileOperationDetector.BackupCreated += OnBackupCreated;
+                _fileOperationDetector.BackupRestored += OnBackupRestored;
+                _fileOperationDetector.FileRestored += OnFileRestored;
                 
                 // Start monitoring with progress updates
-                bool success = await _deleteDetector.StartProtectionAsync((progress, message) =>
+                bool success = await _fileOperationDetector.StartMonitoringAsync((progress, message) =>
                 {
                     // Update progress dialog on UI thread
                     Dispatcher.InvokeAsync(() =>
@@ -1813,7 +1850,7 @@ namespace TaktisLiteDLP
                 
                 if (success)
                 {
-                    _logger?.LogEvent("File deletion protection started successfully", "MainWindow");
+                    _logger?.LogEvent("Unified file operation protection started successfully", "MainWindow");
                     
                     // Mark vault as configured
                     _lastConfiguredVaultPath = vaultPath;
@@ -1827,7 +1864,7 @@ namespace TaktisLiteDLP
                 }
                 else
                 {
-                    _logger?.LogEvent("Failed to start file deletion protection", "MainWindow", LogLevel.Error);
+                    _logger?.LogEvent("Failed to start unified file operation protection", "MainWindow", LogLevel.Error);
                     
                     // Show error in progress dialog
                     await Dispatcher.InvokeAsync(() =>
@@ -1838,7 +1875,7 @@ namespace TaktisLiteDLP
             }
             catch (Exception ex)
             {
-                _logger?.LogEvent($"Exception starting file deletion protection: {ex.Message}", "MainWindow", LogLevel.Error);
+                _logger?.LogEvent($"Exception starting unified file operation protection: {ex.Message}", "MainWindow", LogLevel.Error);
                 
                 // Show error in progress dialog
                 await Dispatcher.InvokeAsync(() =>
@@ -1849,25 +1886,28 @@ namespace TaktisLiteDLP
         }
         
         /// <summary>
-        /// Stops file deletion protection and cleans up resources
+        /// Stops unified file operation protection and cleans up resources
         /// </summary>
         private void StopFileDeletionProtection()
         {
             try
             {
-                if (_deleteDetector != null)
+                // Stop unified file operation detector
+                if (_fileOperationDetector != null)
                 {
                     // Unsubscribe from events
-                    _deleteDetector.FileDeleteAttempted -= OnFileDeleteAttempted;
-                    _deleteDetector.BackupCreated -= OnBackupCreated;
-                    _deleteDetector.BackupRestored -= OnBackupRestored;
+                    _fileOperationDetector.MoveOperationDetected -= OnMoveOperationDetected;
+                    _fileOperationDetector.DeleteOperationDetected -= OnDeleteOperationDetected;
+                    _fileOperationDetector.BackupCreated -= OnBackupCreated;
+                    _fileOperationDetector.BackupRestored -= OnBackupRestored;
+                    _fileOperationDetector.FileRestored -= OnFileRestored;
                     
                     // Stop and dispose
-                    _deleteDetector.StopProtection();
-                    _deleteDetector.Dispose();
-                    _deleteDetector = null;
+                    _fileOperationDetector.StopMonitoring();
+                    _fileOperationDetector.Dispose();
+                    _fileOperationDetector = null;
                     
-                    _logger?.LogEvent("File deletion protection stopped", "MainWindow");
+                    _logger?.LogEvent("Unified file operation protection stopped", "MainWindow");
                 }
                 
                 // Close progress dialog if still open
@@ -1876,14 +1916,14 @@ namespace TaktisLiteDLP
             }
             catch (Exception ex)
             {
-                _logger?.LogEvent($"Error stopping file deletion protection: {ex.Message}", "MainWindow", LogLevel.Error);
+                _logger?.LogEvent($"Error stopping unified file operation protection: {ex.Message}", "MainWindow", LogLevel.Error);
             }
         }
         
         /// <summary>
         /// Handle file deletion attempt events
         /// </summary>
-        /// <param name="sender">FileSystemDeleteDetector</param>
+        /// <param name="sender">FileSystemOperationDetector</param>
         /// <param name="e">Deletion event details</param>
         private void OnFileDeleteAttempted(object? sender, FileDeleteAttemptEventArgs e)
         {
@@ -1906,7 +1946,7 @@ namespace TaktisLiteDLP
         /// <summary>
         /// Handle backup creation events
         /// </summary>
-        /// <param name="sender">FileSystemDeleteDetector</param>
+        /// <param name="sender">FileSystemOperationDetector</param>
         /// <param name="e">Backup event details</param>
         private void OnBackupCreated(object? sender, BackupEventArgs e)
         {
@@ -1929,7 +1969,7 @@ namespace TaktisLiteDLP
         /// <summary>
         /// Handle backup restoration events
         /// </summary>
-        /// <param name="sender">FileSystemDeleteDetector</param>
+        /// <param name="sender">FileSystemOperationDetector</param>
         /// <param name="e">Backup event details</param>
         private void OnBackupRestored(object? sender, BackupEventArgs e)
         {
@@ -1946,6 +1986,79 @@ namespace TaktisLiteDLP
             catch (Exception ex)
             {
                 _logger?.LogEvent($"Error handling backup restoration: {ex.Message}", "MainWindow", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Handle unified move operation detection events
+        /// </summary>
+        /// <param name="sender">FileSystemOperationDetector</param>
+        /// <param name="e">Move operation event details</param>
+        private void OnMoveOperationDetected(object? sender, FileOperationEventArgs e)
+        {
+            try
+            {
+                _logger?.LogEvent($"Move operation detected: {e.SourcePath} -> {e.DestinationPath} by {e.ProcessName} (Authorized: {e.IsAuthorized})", "MainWindow", LogLevel.Warning);
+                
+                // Update UI on main thread
+                Dispatcher.Invoke(() =>
+                {
+                    string fileName = System.IO.Path.GetFileName(e.SourcePath);
+                    string activityText = e.IsAuthorized ? $"Move allowed: {fileName}" : $"Move blocked: {fileName}";
+                    UpdateProtectionStatusWithActivity(true, activityText);
+                });
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error handling move operation detection: {ex.Message}", "MainWindow", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Handle unified delete operation detection events
+        /// </summary>
+        /// <param name="sender">FileSystemOperationDetector</param>
+        /// <param name="e">Delete operation event details</param>
+        private void OnDeleteOperationDetected(object? sender, FileOperationEventArgs e)
+        {
+            try
+            {
+                _logger?.LogEvent($"Delete operation detected: {e.SourcePath} by {e.ProcessName} (Authorized: {e.IsAuthorized})", "MainWindow", LogLevel.Warning);
+                
+                // Update UI on main thread
+                Dispatcher.Invoke(() =>
+                {
+                    string fileName = System.IO.Path.GetFileName(e.SourcePath);
+                    string activityText = e.IsAuthorized ? $"Delete allowed: {fileName}" : $"Delete blocked: {fileName}";
+                    UpdateProtectionStatusWithActivity(true, activityText);
+                });
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error handling delete operation detection: {ex.Message}", "MainWindow", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Handle file restoration events
+        /// </summary>
+        /// <param name="sender">FileSystemOperationDetector</param>
+        /// <param name="e">File restoration event details</param>
+        private void OnFileRestored(object? sender, FileRestorationEventArgs e)
+        {
+            try
+            {
+                _logger?.LogEvent($"File restored: {e.FilePath} (Reason: {e.RestoreReason})", "MainWindow");
+                
+                // Update UI to show restoration
+                Dispatcher.Invoke(() =>
+                {
+                    UpdateProtectionStatusWithActivity(true, $"File restored: {System.IO.Path.GetFileName(e.FilePath)}");
+                });
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error handling file restoration: {ex.Message}", "MainWindow", LogLevel.Error);
             }
         }
         

@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Threading;
 using System.Diagnostics;
+using Taktis_Lite_DLP;
 
 namespace TaktisLiteDLP
 {
@@ -36,8 +37,9 @@ namespace TaktisLiteDLP
     }
 
     /// <summary>
-    /// File system move detector using FileSystemWatcher and file monitoring
-    /// This detects file moves including drag and drop operations
+    /// Unified file system operation detector for both moves and deletions
+    /// This detects file moves, drag and drop operations, and genuine deletions
+    /// Uses intelligent analysis to determine if a missing file was moved or deleted
     /// </summary>
     public class FileSystemMoveDetector : IDisposable
     {
@@ -45,15 +47,22 @@ namespace TaktisLiteDLP
 
         private readonly string _vaultPath;
         private readonly Logger _logger;
+        private readonly GitLikeBackupManager _backupManager;
+        private readonly FileOperationCoordinator _coordinator;
         private FileSystemWatcher _vaultWatcher;
         private bool _disposed = false;
         private bool _isMonitoring = false;
         private readonly object _lockObject = new object();
+        private readonly SemaphoreSlim _semaphore = new SemaphoreSlim(1, 1);
         
         // Track vault files and their states
         private readonly ConcurrentDictionary<string, FileInfo> _vaultFiles = new ConcurrentDictionary<string, FileInfo>();
+        private readonly HashSet<string> _pendingOperations = new HashSet<string>();
         private readonly HashSet<string> _pendingMoveOperations = new HashSet<string>();
+        private readonly ConcurrentDictionary<string, DateTime> _recentOperations = new ConcurrentDictionary<string, DateTime>();
+        private readonly ConcurrentQueue<string> _pendingCommitFiles = new ConcurrentQueue<string>();
         private Timer _checkTimer;
+        private Timer _periodicCommitTimer;
 
         #endregion
 
@@ -73,10 +82,12 @@ namespace TaktisLiteDLP
         /// </summary>
         /// <param name="vaultPath">Path to the vault directory</param>
         /// <param name="logger">Logger instance</param>
-        public FileSystemMoveDetector(string vaultPath, Logger logger)
+        /// <param name="coordinator">File operation coordinator to prevent dual triggering with delete detector</param>
+        public FileSystemMoveDetector(string vaultPath, Logger logger, FileOperationCoordinator coordinator)
         {
             _vaultPath = vaultPath ?? throw new ArgumentNullException(nameof(vaultPath));
             _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+            _coordinator = coordinator ?? throw new ArgumentNullException(nameof(coordinator));
             
             InitializeWatcher();
         }
@@ -232,6 +243,9 @@ namespace TaktisLiteDLP
             {
                 _logger?.LogEvent($"[MOVE DETECTION] Vault file deleted: {e.FullPath}", "FileSystemMoveDetector");
                 
+                // Register potential move operation with coordinator immediately to suppress delete detection
+                _coordinator.RegisterMoveOperation(e.FullPath, "Potential Move", "FileSystemMoveDetector");
+                
                 // DON'T remove from tracking immediately - keep it for move validation!
                 // Store the file info before it's removed for later validation
                 _vaultFiles.TryGetValue(e.FullPath, out var fileInfo);
@@ -307,6 +321,9 @@ namespace TaktisLiteDLP
                 if (!File.Exists(e.FullPath))
                 {
                     _logger?.LogEvent($"[NTFS DETECTION] File no longer exists after change event, treating as potential move: {e.FullPath}", "FileSystemMoveDetector");
+                    
+                    // Register potential move operation with coordinator immediately to suppress delete detection
+                    _coordinator.RegisterMoveOperation(e.FullPath, "NTFS Potential Move", "FileSystemMoveDetector");
                     
                     // Store the file info before it's removed for later validation
                     _vaultFiles.TryGetValue(e.FullPath, out var fileInfo);
@@ -410,8 +427,8 @@ namespace TaktisLiteDLP
 
                 try
                 {
-                    // Wait a moment for the operation to complete
-                    await Task.Delay(500);
+                    // Increased delay to allow for move operations to complete
+                    await Task.Delay(1000);
 
                     // Check if file exists elsewhere (common move destinations)
                     var fileName = Path.GetFileName(originalPath);
@@ -421,6 +438,7 @@ namespace TaktisLiteDLP
                     
                     var searchLocations = GetEnhancedSearchLocations();
                     
+                    // First check exact locations (direct paths)
                     foreach (var location in searchLocations)
                     {
                         try
@@ -453,6 +471,23 @@ namespace TaktisLiteDLP
                         {
                             _logger?.LogEvent($"Error checking location {location}: {ex.Message}", "FileSystemMoveDetector", LogLevel.Warning);
                         }
+                    }
+                    
+                    // If not found in direct paths, do a more comprehensive recursive search
+                    _logger?.LogEvent($"[MOVE DETECTION] File not found in common locations, performing recursive search for: {fileName}", "FileSystemMoveDetector");
+                    var foundPath = await PerformRecursiveSearchAsync(fileName, originalFileInfo);
+                    
+                    if (!string.IsNullOrEmpty(foundPath))
+                    {
+                        _logger?.LogEvent($"[MOVE DETECTION] CONFIRMED file move detected via recursive search: {originalPath} -> {foundPath}", "FileSystemMoveDetector");
+                        
+                        var foundFileInfo = new FileInfo(foundPath);
+                        // Fire the move detection event
+                        await HandleFileMoveDetectionAsync(originalPath, foundPath, foundFileInfo.Length);
+                        
+                        // Remove from tracking after successful detection
+                        _vaultFiles.TryRemove(originalPath, out _);
+                        return;
                     }
                     
                     // If no match found, remove from tracking
@@ -653,6 +688,94 @@ namespace TaktisLiteDLP
             }
 
             return locations.Where(l => !string.IsNullOrEmpty(l) && Directory.Exists(l)).ToList();
+        }
+        
+        /// <summary>
+        /// Perform a recursive search for the moved file in key locations
+        /// </summary>
+        private async Task<string> PerformRecursiveSearchAsync(string fileName, FileInfo originalFileInfo)
+        {
+            try
+            {
+                // Search key user directories recursively (with depth limits)
+                var keySearchPaths = new[] 
+                {
+                    Environment.GetFolderPath(Environment.SpecialFolder.Desktop),
+                    Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads")
+                };
+                
+                foreach (var searchPath in keySearchPaths)
+                {
+                    if (!Directory.Exists(searchPath))
+                        continue;
+                        
+                    var foundFile = await SearchDirectoryRecursivelyAsync(searchPath, fileName, originalFileInfo, maxDepth: 3);
+                    if (!string.IsNullOrEmpty(foundFile))
+                    {
+                        return foundFile;
+                    }
+                }
+                
+                return string.Empty;
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error in recursive search: {ex.Message}", "FileSystemMoveDetector", LogLevel.Warning);
+                return string.Empty;
+            }
+        }
+        
+        /// <summary>
+        /// Search a directory recursively for a file with the given name
+        /// </summary>
+        private async Task<string> SearchDirectoryRecursivelyAsync(string directoryPath, string fileName, FileInfo originalFileInfo, int maxDepth, int currentDepth = 0)
+        {
+            try
+            {
+                if (currentDepth > maxDepth)
+                    return string.Empty;
+                    
+                // Check current directory
+                var potentialPath = Path.Combine(directoryPath, fileName);
+                if (File.Exists(potentialPath))
+                {
+                    var fileInfo = new FileInfo(potentialPath);
+                    if (IsLikelyMovedFile(originalFileInfo, fileInfo, fileName, string.Empty, potentialPath))
+                    {
+                        return potentialPath;
+                    }
+                }
+                
+                // Search subdirectories
+                var subdirectories = Directory.GetDirectories(directoryPath)
+                    .Where(dir => !IsSystemDirectory(dir))
+                    .Take(10); // Limit to prevent performance issues
+                    
+                foreach (var subdir in subdirectories)
+                {
+                    try
+                    {
+                        var found = await SearchDirectoryRecursivelyAsync(subdir, fileName, originalFileInfo, maxDepth, currentDepth + 1);
+                        if (!string.IsNullOrEmpty(found))
+                        {
+                            return found;
+                        }
+                    }
+                    catch
+                    {
+                        // Skip inaccessible directories
+                        continue;
+                    }
+                }
+                
+                return string.Empty;
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error searching directory {directoryPath}: {ex.Message}", "FileSystemMoveDetector", LogLevel.Warning);
+                return string.Empty;
+            }
         }
 
         private async Task HandleFileMoveDetectionAsync(string sourcePath, string destinationPath, long fileSize)

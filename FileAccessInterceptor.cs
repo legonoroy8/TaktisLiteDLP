@@ -141,21 +141,17 @@ namespace Taktis_Lite_DLP
         }
         
         /// <summary>
-        /// Initialize the file system move detector for real-time file operation interception
+        /// Initialize the file system hook - move detector is now handled by MainWindow coordination
         /// </summary>
         private void InitializeFileSystemHook()
         {
             try
             {
-                _logger?.LogEvent($"[MOVE DETECTION] Initializing file system move detector for vault: {_vaultPath}", "FileAccessInterceptor");
-                _fileMoveDetector = new FileSystemMoveDetector(_vaultPath, _logger);
-                _fileMoveDetector.FileMoveDetected += OnFileMoveDetected;
-                
-                _logger?.LogEvent("[MOVE DETECTION] File system move detector initialized successfully", "FileAccessInterceptor");
+                _logger?.LogEvent("File system hook initialized (move detection handled by MainWindow)", "FileAccessInterceptor");
             }
             catch (Exception ex)
             {
-                _logger?.LogEvent($"[MOVE DETECTION] Error initializing file system move detector: {ex.Message}", "FileAccessInterceptor", LogLevel.Error);
+                _logger?.LogEvent($"Error initializing file system hook: {ex.Message}", "FileAccessInterceptor", LogLevel.Error);
             }
         }
         

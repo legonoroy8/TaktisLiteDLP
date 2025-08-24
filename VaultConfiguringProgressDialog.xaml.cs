@@ -273,12 +273,12 @@ namespace TaktisLiteDLP
         }
 
         /// <summary>
-        /// Show progress dialog and handle backup manager events
+        /// Show progress dialog and handle unified operation detector events
         /// </summary>
         /// <param name="owner">Owner window</param>
-        /// <param name="backupManager">Backup manager to track progress</param>
+        /// <param name="detector">Unified file operation detector to track progress</param>
         /// <returns>Task that completes when dialog closes</returns>
-        public static async Task<VaultConfiguringProgressDialog> ShowProgressDialogAsync(Window owner, FileSystemDeleteDetector detector)
+        public static async Task<VaultConfiguringProgressDialog> ShowProgressDialogAsync(Window owner, FileSystemOperationDetector detector)
         {
             var dialog = new VaultConfiguringProgressDialog();
             

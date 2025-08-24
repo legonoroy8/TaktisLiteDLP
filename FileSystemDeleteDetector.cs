@@ -19,6 +19,7 @@ namespace TaktisLiteDLP
         private readonly GitLikeBackupManager _backupManager;
         private readonly Logger _logger;
         private readonly SemaphoreSlim _semaphore = new SemaphoreSlim(1, 1);
+        private readonly FileOperationCoordinator _coordinator;
         
         private FileSystemWatcher _fileWatcher;
         private Timer _periodicCommitTimer;
@@ -37,21 +38,34 @@ namespace TaktisLiteDLP
         public event EventHandler<BackupEventArgs> BackupRestored;
 
         /// <summary>
-        /// Constructor for FileSystemDeleteDetector
+        /// Constructor for FileSystemDeleteDetector with coordination
         /// </summary>
         /// <param name="vaultPath">Path to monitor for deletions</param>
         /// <param name="logger">Logger instance</param>
-        public FileSystemDeleteDetector(string vaultPath, Logger logger)
+        /// <param name="coordinator">File operation coordinator to prevent dual triggering with move detector</param>
+        public FileSystemDeleteDetector(string vaultPath, Logger logger, FileOperationCoordinator coordinator)
         {
             _vaultPath = vaultPath ?? throw new ArgumentNullException(nameof(vaultPath));
             _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+            _coordinator = coordinator ?? throw new ArgumentNullException(nameof(coordinator));
 
             // Initialize backup manager
             _backupManager = new GitLikeBackupManager(vaultPath, logger);
             _backupManager.ProgressReported += OnBackupProgress;
             _backupManager.CommitCreated += OnCommitCreated;
 
-            _logger?.LogEvent("FileSystemDeleteDetector initialized", "FileSystemDeleteDetector");
+            _logger?.LogEvent("FileSystemDeleteDetector initialized with coordinator", "FileSystemDeleteDetector");
+        }
+
+        /// <summary>
+        /// Backward-compatible constructor for FileSystemDeleteDetector (creates dummy coordinator)
+        /// </summary>
+        /// <param name="vaultPath">Path to monitor for deletions</param>
+        /// <param name="logger">Logger instance</param>
+        public FileSystemDeleteDetector(string vaultPath, Logger logger) 
+            : this(vaultPath, logger, new FileOperationCoordinator(logger))
+        {
+            _logger?.LogEvent("FileSystemDeleteDetector initialized without coordinator - created dummy coordinator", "FileSystemDeleteDetector");
         }
 
         /// <summary>
@@ -184,7 +198,7 @@ namespace TaktisLiteDLP
         }
 
         /// <summary>
-        /// Handle file deletion detection and authorization
+        /// Handle file deletion detection and authorization with coordination and delay
         /// </summary>
         private async Task HandleFileDeletionAsync(string filePath, string deleteType)
         {
@@ -202,16 +216,28 @@ namespace TaktisLiteDLP
                     }
                 }
 
+                // Wait 1.5 seconds to allow FileSystemMoveDetector to register move operations
+                _logger?.LogEvent($"File deletion detected, waiting 1.5s for move coordination: {filePath} (Type: {deleteType})", "FileSystemDeleteDetector");
+                await Task.Delay(1500); // 1.5 second delay as requested
+
+                // Check with coordinator if this deletion should be suppressed (it's actually a move)
+                if (_coordinator.ShouldSuppressDeleteOperation(filePath))
+                {
+                    _logger?.LogEvent($"Delete operation suppressed - detected as move: {filePath}", "FileSystemDeleteDetector");
+                    return;
+                }
+
                 // Update the recent deletion time
                 _recentDeletions[filePath] = DateTime.Now;
 
                 // Clean up old entries (older than 30 seconds)
                 CleanupRecentDeletions();
 
-                _logger?.LogEvent($"File deletion detected: {filePath} (Type: {deleteType})", "FileSystemDeleteDetector");
-
-                // Get process name (simplified - in real implementation might need more sophisticated detection)
+                // Register this delete operation with coordinator
                 string processName = GetDeletingProcessName();
+                _coordinator.RegisterDeleteOperation(filePath, processName);
+
+                _logger?.LogEvent($"Processing file deletion: {filePath} (Type: {deleteType})", "FileSystemDeleteDetector");
 
                 // Fire deletion detected event
                 var eventArgs = new FileDeletionDetectedEventArgs
