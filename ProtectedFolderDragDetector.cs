@@ -560,7 +560,7 @@ namespace TaktisLiteDLP
         // Best-effort: read the currently selected tab label, with retries to survive Win11 tab animations/overlays.
         private string GetSelectedTabName(IntPtr hwnd)
         {
-            const int tries = 3;
+            const int tries = 2;
             for (int t = 0; t < tries; t++)
             {
                 try
@@ -627,7 +627,7 @@ namespace TaktisLiteDLP
                 }
                 catch { }
 
-                Thread.Sleep(50); // ~150 ms total over 3 tries
+                Thread.Sleep(50); // ~100 ms total over 2 tries
             }
             return null;
         }
