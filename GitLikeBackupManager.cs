@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Data.Sqlite;
 using Taktis_Lite_DLP;
+using System.Timers;
 
 namespace TaktisLiteDLP
 {
@@ -25,28 +26,49 @@ namespace TaktisLiteDLP
         private readonly Logger _logger;
         private readonly SemaphoreSlim _semaphore = new SemaphoreSlim(1, 1);
         private bool _disposed = false;
-
+        
+        // VaultWatcher integration for real-time file detection
+        private VaultWatcher? _vaultWatcher;
+        private readonly System.Timers.Timer _batchCommitTimer;
+        private readonly HashSet<string> _pendingFiles = new HashSet<string>();
+        private readonly object _pendingFilesLock = new object();
+        private readonly TimeSpan _batchWindow = TimeSpan.FromSeconds(5); // 5-second batching window
+        
+        // Protected file list for tracking backed up files
+        private HashSet<string> _protectedFiles = new HashSet<string>();
+        private readonly object _protectedFilesLock = new object();
+        
         // Events for progress reporting
         public event EventHandler<BackupProgressEventArgs> ProgressReported;
         public event EventHandler<BackupCommitEventArgs> CommitCreated;
+        public event EventHandler<FileProtectionEventArgs> FileProtectionChanged;
 
         /// <summary>
         /// Constructor for GitLikeBackupManager
         /// </summary>
         /// <param name="vaultPath">Path to the vault being backed up</param>
         /// <param name="logger">Logger instance</param>
-        public GitLikeBackupManager(string vaultPath, Logger logger)
+        /// <param name="vaultWatcher">Optional VaultWatcher for real-time file detection</param>
+        public GitLikeBackupManager(string vaultPath, Logger logger, VaultWatcher? vaultWatcher = null)
         {
             _vaultPath = vaultPath ?? throw new ArgumentNullException(nameof(vaultPath));
             _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+            _vaultWatcher = vaultWatcher;
 
             // Setup backup directory structure
             _backupRootPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), 
                                          "TaktisLiteDLP", "GitBackup");
             _objectStorePath = Path.Combine(_backupRootPath, "objects");
             _databasePath = Path.Combine(_backupRootPath, "backup.db");
+            
+            // Initialize batch commit timer
+            _batchCommitTimer = new System.Timers.Timer(_batchWindow.TotalMilliseconds);
+            _batchCommitTimer.Elapsed += OnBatchCommitTimer;
+            _batchCommitTimer.AutoReset = false; // Single-shot timer
 
             InitializeBackupSystem();
+            LoadProtectedFileList();
+            SetupVaultWatcherIntegration();
         }
 
         /// <summary>
@@ -206,6 +228,9 @@ namespace TaktisLiteDLP
 
                     // Update branch pointer
                     UpdateBranch(branchName, commitId);
+                    
+                    // Update protected file list
+                    UpdateProtectedFileList(files);
 
                     _logger?.LogEvent($"Backup commit created: {commitId} with {files.Count} files", "GitLikeBackupManager");
                     
@@ -487,10 +512,183 @@ namespace TaktisLiteDLP
                 
                 // Reinitialize
                 InitializeBackupSystem();
+                LoadProtectedFileList();
             }
             catch (Exception ex)
             {
                 _logger?.LogEvent($"Failed to clear backup: {ex.Message}", "GitLikeBackupManager", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Setup VaultWatcher integration for real-time file detection
+        /// </summary>
+        private void SetupVaultWatcherIntegration()
+        {
+            if (_vaultWatcher != null)
+            {
+                _vaultWatcher.VaultActivityDetected += OnVaultActivityDetected;
+                _logger?.LogEvent("VaultWatcher integration enabled", "GitLikeBackupManager");
+            }
+        }
+        
+        /// <summary>
+        /// Handle vault activity events from VaultWatcher
+        /// </summary>
+        private async void OnVaultActivityDetected(object sender, VaultActivityEventArgs e)
+        {
+            try
+            {
+                // Only process file creation events for backup triggers
+                if (e.EventType == "Created" && !string.IsNullOrEmpty(e.FilePath))
+                {
+                    // Skip temporary files and system files
+                    if (IsTemporaryOrSystemFile(e.FileName))
+                        return;
+                        
+                    _logger?.LogEvent($"New file detected for backup: {e.FileName}", "GitLikeBackupManager");
+                    
+                    lock (_pendingFilesLock)
+                    {
+                        _pendingFiles.Add(e.FilePath);
+                    }
+                    
+                    // Start or restart the batch timer
+                    _batchCommitTimer.Stop();
+                    _batchCommitTimer.Start();
+                }
+                else if (e.EventType == "Deleted")
+                {
+                    // Remove from protected files list
+                    lock (_protectedFilesLock)
+                    {
+                        var relativePath = Path.GetRelativePath(_vaultPath, e.FilePath);
+                        if (_protectedFiles.Remove(relativePath))
+                        {
+                            _logger?.LogEvent($"File removed from protection: {e.FileName}", "GitLikeBackupManager");
+                            FileProtectionChanged?.Invoke(this, new FileProtectionEventArgs
+                            {
+                                FilePath = relativePath,
+                                IsProtected = false,
+                                EventType = "Removed"
+                            });
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error processing vault activity: {ex.Message}", "GitLikeBackupManager", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Handle batch commit timer event
+        /// </summary>
+        private async void OnBatchCommitTimer(object sender, ElapsedEventArgs e)
+        {
+            var pendingFiles = new List<string>();
+            
+            lock (_pendingFilesLock)
+            {
+                if (_pendingFiles.Count > 0)
+                {
+                    pendingFiles.AddRange(_pendingFiles);
+                    _pendingFiles.Clear();
+                }
+            }
+            
+            if (pendingFiles.Count > 0)
+            {
+                var fileNames = string.Join(", ", pendingFiles.Select(Path.GetFileName).Take(3));
+                if (pendingFiles.Count > 3)
+                    fileNames += $" and {pendingFiles.Count - 3} more";
+                    
+                var message = $"Auto-backup: {fileNames}";
+                await CreateCommitAsync(message);
+            }
+        }
+        
+        /// <summary>
+        /// Load protected file list from the latest commit
+        /// </summary>
+        private void LoadProtectedFileList()
+        {
+            try
+            {
+                lock (_protectedFilesLock)
+                {
+                    _protectedFiles.Clear();
+                    
+                    var latestCommitId = GetLatestCommitId("main");
+                    if (!string.IsNullOrEmpty(latestCommitId))
+                    {
+                        using var connection = new SqliteConnection($"Data Source={_databasePath}");
+                        connection.Open();
+                        
+                        var selectCommand = connection.CreateCommand();
+                        selectCommand.CommandText = "SELECT file_path FROM commit_files WHERE commit_id = $commit_id";
+                        selectCommand.Parameters.AddWithValue("$commit_id", latestCommitId);
+                        
+                        using var reader = selectCommand.ExecuteReader();
+                        while (reader.Read())
+                        {
+                            _protectedFiles.Add(reader["file_path"].ToString());
+                        }
+                        
+                        _logger?.LogEvent($"Loaded {_protectedFiles.Count} protected files from backup", "GitLikeBackupManager");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Failed to load protected file list: {ex.Message}", "GitLikeBackupManager", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Update protected file list after successful commit
+        /// </summary>
+        private void UpdateProtectedFileList(List<BackupFileEntry> files)
+        {
+            try
+            {
+                lock (_protectedFilesLock)
+                {
+                    var oldProtectedFiles = new HashSet<string>(_protectedFiles);
+                    _protectedFiles.Clear();
+                    
+                    foreach (var file in files)
+                    {
+                        _protectedFiles.Add(file.Path);
+                        
+                        // Fire event for newly protected files
+                        if (!oldProtectedFiles.Contains(file.Path))
+                        {
+                            FileProtectionChanged?.Invoke(this, new FileProtectionEventArgs
+                            {
+                                FilePath = file.Path,
+                                IsProtected = true,
+                                EventType = "Added"
+                            });
+                        }
+                    }
+                    
+                    // Fire events for files no longer protected
+                    foreach (var removedFile in oldProtectedFiles.Except(_protectedFiles))
+                    {
+                        FileProtectionChanged?.Invoke(this, new FileProtectionEventArgs
+                        {
+                            FilePath = removedFile,
+                            IsProtected = false,
+                            EventType = "Removed"
+                        });
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Failed to update protected file list: {ex.Message}", "GitLikeBackupManager", LogLevel.Error);
             }
         }
 
@@ -534,6 +732,117 @@ namespace TaktisLiteDLP
         }
 
         /// <summary>
+        /// Check if a file is currently protected (backed up)
+        /// </summary>
+        /// <param name="filePath">Path to the file (absolute or relative to vault)</param>
+        /// <returns>True if file is in the current backup</returns>
+        public bool IsFileProtected(string filePath)
+        {
+            var relativePath = Path.IsPathRooted(filePath) ? Path.GetRelativePath(_vaultPath, filePath) : filePath;
+            
+            lock (_protectedFilesLock)
+            {
+                return _protectedFiles.Contains(relativePath);
+            }
+        }
+        
+        /// <summary>
+        /// Get the list of currently protected files
+        /// </summary>
+        /// <returns>Read-only list of protected file paths (relative to vault)</returns>
+        public IReadOnlyList<string> GetProtectedFiles()
+        {
+            lock (_protectedFilesLock)
+            {
+                return _protectedFiles.ToList().AsReadOnly();
+            }
+        }
+        
+        /// <summary>
+        /// Get backup status for a specific file
+        /// </summary>
+        /// <param name="filePath">Path to the file (absolute or relative to vault)</param>
+        /// <returns>File backup status information</returns>
+        public FileBackupStatus GetFileBackupStatus(string filePath)
+        {
+            var relativePath = Path.IsPathRooted(filePath) ? Path.GetRelativePath(_vaultPath, filePath) : filePath;
+            var absolutePath = Path.IsPathRooted(filePath) ? filePath : Path.Combine(_vaultPath, relativePath);
+            
+            var status = new FileBackupStatus
+            {
+                FilePath = relativePath,
+                IsProtected = IsFileProtected(relativePath),
+                FileExists = File.Exists(absolutePath)
+            };
+            
+            if (status.IsProtected)
+            {
+                try
+                {
+                    var latestCommitId = GetLatestCommitId("main");
+                    if (!string.IsNullOrEmpty(latestCommitId))
+                    {
+                        using var connection = new SqliteConnection($"Data Source={_databasePath}");
+                        connection.Open();
+                        
+                        var selectCommand = connection.CreateCommand();
+                        selectCommand.CommandText = @"
+                            SELECT cf.file_hash, cf.file_size, cf.last_modified, c.timestamp as backup_time
+                            FROM commit_files cf
+                            JOIN commits c ON cf.commit_id = c.id
+                            WHERE cf.file_path = $file_path AND cf.commit_id = $commit_id
+                        ";
+                        selectCommand.Parameters.AddWithValue("$file_path", relativePath);
+                        selectCommand.Parameters.AddWithValue("$commit_id", latestCommitId);
+                        
+                        using var reader = selectCommand.ExecuteReader();
+                        if (reader.Read())
+                        {
+                            status.BackupHash = reader["file_hash"].ToString();
+                            status.BackupSize = Convert.ToInt64(reader["file_size"]);
+                            status.LastBackupTime = DateTimeOffset.FromUnixTimeSeconds(Convert.ToInt64(reader["backup_time"])).DateTime;
+                            
+                            // Check if current file matches backup
+                            if (status.FileExists)
+                            {
+                                var currentHash = CalculateFileHash(absolutePath);
+                                status.IsUpToDate = currentHash == status.BackupHash;
+                            }
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger?.LogEvent($"Failed to get backup status for {filePath}: {ex.Message}", "GitLikeBackupManager", LogLevel.Warning);
+                }
+            }
+            
+            return status;
+        }
+        
+        /// <summary>
+        /// Check if a file is a temporary or system file that should be ignored
+        /// </summary>
+        private static bool IsTemporaryOrSystemFile(string fileName)
+        {
+            if (string.IsNullOrEmpty(fileName))
+                return true;
+                
+            fileName = fileName.ToLowerInvariant();
+            
+            // Filter common temporary and system files
+            return fileName.StartsWith("~") ||
+                   fileName.StartsWith(".tmp") ||
+                   fileName.EndsWith(".tmp") ||
+                   fileName.EndsWith(".temp") ||
+                   fileName.StartsWith("thumbs.db") ||
+                   fileName.StartsWith("desktop.ini") ||
+                   fileName.Contains("~lock") ||
+                   fileName.EndsWith(".crdownload") || // Chrome downloads
+                   fileName.EndsWith(".part");         // Partial downloads
+        }
+        
+        /// <summary>
         /// Report progress to subscribers
         /// </summary>
         private void ReportProgress(int processedFiles, int totalFiles, string currentOperation)
@@ -555,6 +864,17 @@ namespace TaktisLiteDLP
             if (!_disposed)
             {
                 _disposed = true;
+                
+                // Unsubscribe from VaultWatcher events
+                if (_vaultWatcher != null)
+                {
+                    _vaultWatcher.VaultActivityDetected -= OnVaultActivityDetected;
+                }
+                
+                // Dispose timer
+                _batchCommitTimer?.Stop();
+                _batchCommitTimer?.Dispose();
+                
                 _logger?.LogEvent("GitLikeBackupManager disposed", "GitLikeBackupManager");
             }
         }
@@ -602,6 +922,30 @@ namespace TaktisLiteDLP
     {
         public int TotalCommits { get; set; }
         public long TotalBackupSize { get; set; }
+        public DateTime? LastBackupTime { get; set; }
+    }
+    
+    /// <summary>
+    /// File protection event arguments
+    /// </summary>
+    public class FileProtectionEventArgs : EventArgs
+    {
+        public string FilePath { get; set; }
+        public bool IsProtected { get; set; }
+        public string EventType { get; set; } // "Added" or "Removed"
+    }
+    
+    /// <summary>
+    /// File backup status information
+    /// </summary>
+    public class FileBackupStatus
+    {
+        public string FilePath { get; set; }
+        public bool IsProtected { get; set; }
+        public bool FileExists { get; set; }
+        public bool IsUpToDate { get; set; }
+        public string BackupHash { get; set; }
+        public long BackupSize { get; set; }
         public DateTime? LastBackupTime { get; set; }
     }
 }
