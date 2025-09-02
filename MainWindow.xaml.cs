@@ -1350,8 +1350,8 @@ namespace TaktisLiteDLP
         
         /// <summary>
         /// Handle clipboard violation events
-        /// Phase 2: Alert user and log unauthorized clipboard access
-        /// Enhanced with new clipboard authorization dialog and temporary permissions
+        /// Phase 2: Alert user about unauthorized clipboard access
+        /// Simplified to show alert message only without clipboard clearing or authorization dialog
         /// </summary>
         /// <param name="sender">ClipboardWatcher that detected the violation</param>
         /// <param name="e">Violation event details</param>
@@ -1384,51 +1384,20 @@ namespace TaktisLiteDLP
                 // Update UI on main thread (prevent cross-thread issues)
                 Dispatcher.Invoke(() =>
                 {
-                    // Show clipboard-specific authorization dialog
-                    var result = ClipboardAuthorizationDialog.ShowClipboardAuthorizationDialog(
-                        e.SourceProcess, 
-                        e.ProcessId, 
-                        e.OperationType,
-                        this);
+                    // Show simple alert message with copy source path
+                    string sourcePath = !string.IsNullOrEmpty(e.AccessedFilePath) ? e.AccessedFilePath : "Unknown file";
+                    string alertMessage = $"Copy on protected data detected. Path: {sourcePath}";
                     
-                    // Handle clipboard authorization result
-                    switch (result)
+                    try
                     {
-                        case ClipboardAuthorizationResult.AllowTemporarily:
-                            // Add temporary authorization for the configured duration
-                            _temporaryAuthorizations.Add(processKey);
-                            
-                            // Get duration from settings (in minutes)
-                            int durationMinutes = _settingsManager.CurrentSettings.TemporaryClipboardAuthorizationDurationMinutes;
-                            
-                            _logger?.LogEvent($"Process '{e.SourceProcess}' temporarily authorized for clipboard access for {durationMinutes} minutes", "MainWindow");
-                            
-                            // Remove temporary authorization after the configured duration
-                            Task.Delay(TimeSpan.FromMinutes(durationMinutes)).ContinueWith(_ => 
-                            {
-                                _temporaryAuthorizations.Remove(processKey);
-                                _logger?.LogEvent($"Temporary clipboard authorization expired for {e.SourceProcess} after {durationMinutes} minutes", "MainWindow");
-                            });
-                            break;
-                            
-                        case ClipboardAuthorizationResult.AllowOnce:
-                            // Add temporary authorization for a very short duration (just for this operation)
-                            _temporaryAuthorizations.Add(processKey);
-                            _logger?.LogEvent($"Process '{e.SourceProcess}' allowed one-time clipboard access", "MainWindow");
-                            
-                            // Start monitoring for paste operation (clipboard content change)
-                            Task.Run(() => MonitorClipboardForPasteOperation(processKey, e.SourceProcess));
-                            break;
-                            
-                        case ClipboardAuthorizationResult.Deny:
-                        default:
-                            _logger?.LogEvent($"Clipboard access denied for '{e.SourceProcess}' by user", "MainWindow");
-                            
-                            // Clear clipboard immediately to prevent pasting protected data
-                            ClearClipboard();
-                            _logger?.LogEvent($"Clipboard cleared - denied access to protected data from '{e.SourceProcess}'", "MainWindow");
-                            break;
+                        MessageBox.Show(alertMessage, "Protected Data Copy Detected", MessageBoxButton.OK, MessageBoxImage.Warning);
                     }
+                    catch (Exception alertEx)
+                    {
+                        _logger?.LogEvent($"Error showing clipboard alert: {alertEx.Message}", "MainWindow", LogLevel.Error);
+                    }
+                    
+                    _logger?.LogEvent($"Alert shown: {alertMessage}", "MainWindow");
                     
                     // Update protection status
                     UpdateProtectionStatusWithActivity(true, $"Clipboard: {System.IO.Path.GetFileNameWithoutExtension(e.SourceProcess)}");

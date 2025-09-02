@@ -5,8 +5,10 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Forms;
 using System.Windows.Interop;
 using TaktisLiteDLP;
@@ -105,9 +107,21 @@ namespace Taktis_Lite_DLP
         private LowLevelKeyboardProc _keyboardProc;
         private bool _keyboardHookInstalled = false;
 
+        // UI Automation fields for paste button detection (Phase 1-B)
+        private AutomationEventHandler _pasteInvokeHandler;
+        private bool _uiaInvokeSubscribed;
+        private DateTime _lastPasteInvoke = DateTime.MinValue;
+        private readonly TimeSpan _invokeDebounce = TimeSpan.FromMilliseconds(300);
+        
+        // Paste detection indicators (English, Indonesian, Chinese)
+        private readonly string[] _pasteNameIndicators = { "paste", "tempel", "粘贴", "貼上" };
+        private readonly string[] _pasteIdIndicators = { "paste", "editpaste", "cmdpaste", "pastebutton", "id_editpaste" };
+        private readonly string[] _pasteAcceleratorIndicators = { "ctrl+v", "shift+insert", "ctrl+shift+v" };
+
         // Events
         public event EventHandler<ClipboardViolationEventArgs>? ClipboardViolationDetected;
         public event EventHandler<ScreenshotAttemptEventArgs>? ScreenshotAttemptDetected;
+        public event EventHandler<PasteDetectedEventArgs>? PasteDetected;
         #endregion
 
         #region Constructor and Initialization
@@ -183,9 +197,12 @@ namespace Taktis_Lite_DLP
                 
                 // Install keyboard hook for Print Screen prevention
                 InstallKeyboardHook();
+                
+                // Start paste button detection (Phase 1-B)
+                StartPasteButtonDetection();
 
                 _isMonitoring = true;
-                _logger?.LogEvent("ClipboardWatcher monitoring and screenshot prevention started successfully", "ClipboardWatcher");
+                _logger?.LogEvent("ClipboardWatcher monitoring, screenshot prevention, and paste button detection started successfully", "ClipboardWatcher");
             }
             catch (Exception ex)
             {
@@ -209,8 +226,11 @@ namespace Taktis_Lite_DLP
                 // Uninstall keyboard hook
                 UninstallKeyboardHook();
                 
+                // Stop paste button detection
+                StopPasteButtonDetection();
+                
                 _isMonitoring = false;
-                _logger?.LogEvent("ClipboardWatcher monitoring and screenshot prevention stopped", "ClipboardWatcher");
+                _logger?.LogEvent("ClipboardWatcher monitoring, screenshot prevention, and paste button detection stopped", "ClipboardWatcher");
             }
             catch (Exception ex)
             {
@@ -246,6 +266,156 @@ namespace Taktis_Lite_DLP
                 {
                     _authorizedProcesses.Remove(processPath.ToLowerInvariant());
                 }
+            }
+        }
+        #endregion
+        
+        #region Paste Button Detection (Phase 1-B)
+        /// <summary>
+        /// Starts watching for Paste actions via UI Automation (menu or button invokes).
+        /// This implements Phase 1-B of the paste detection system.
+        /// </summary>
+        private void StartPasteButtonDetection()
+        {
+            if (_uiaInvokeSubscribed) return;
+
+            var staThread = new Thread(() =>
+            {
+                try
+                {
+                    _pasteInvokeHandler = OnUiaPasteInvoked;
+                    Automation.AddAutomationEventHandler(
+                        InvokePattern.InvokedEvent,
+                        AutomationElement.RootElement,
+                        TreeScope.Subtree,
+                        _pasteInvokeHandler);
+
+                    _uiaInvokeSubscribed = true;
+                    _logger?.LogEvent("Paste button detection (UI Automation) started successfully", "ClipboardWatcher");
+                }
+                catch (Exception ex)
+                {
+                    _logger?.LogEvent($"Error starting paste button detection: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+                }
+            })
+            {
+                IsBackground = true
+            };
+            staThread.SetApartmentState(ApartmentState.STA);
+            staThread.Start();
+            staThread.Join();
+        }
+        
+        /// <summary>
+        /// Stops watching for Paste actions via UI Automation.
+        /// </summary>
+        private void StopPasteButtonDetection()
+        {
+            if (!_uiaInvokeSubscribed) return;
+
+            var staThread = new Thread(() =>
+            {
+                try
+                {
+                    Automation.RemoveAutomationEventHandler(
+                        InvokePattern.InvokedEvent,
+                        AutomationElement.RootElement,
+                        _pasteInvokeHandler);
+                    _uiaInvokeSubscribed = false;
+                    _logger?.LogEvent("Paste button detection (UI Automation) stopped", "ClipboardWatcher");
+                }
+                catch (Exception ex)
+                {
+                    _logger?.LogEvent($"Error stopping paste button detection: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+                }
+            })
+            {
+                IsBackground = true
+            };
+            staThread.SetApartmentState(ApartmentState.STA);
+            staThread.Start();
+            staThread.Join();
+        }
+        
+        /// <summary>
+        /// Handles UI Automation paste invoke events (Phase 1-B).
+        /// Shows alert when paste buttons are detected.
+        /// </summary>
+        /// <param name="sender">Automation element that triggered the event</param>
+        /// <param name="e">Event arguments</param>
+        private void OnUiaPasteInvoked(object sender, AutomationEventArgs e)
+        {
+            var now = DateTime.Now;
+            if (now - _lastPasteInvoke < _invokeDebounce) return;
+            _lastPasteInvoke = now;
+
+            try
+            {
+                if (sender is not AutomationElement element) return;
+
+                var ct = element.Current.ControlType;
+                if (ct != ControlType.MenuItem && ct != ControlType.Button) return;
+
+                string name = element.Current.Name?.ToLowerInvariant() ?? "";
+                string id = element.Current.AutomationId?.ToLowerInvariant() ?? "";
+                string help = element.Current.HelpText?.ToLowerInvariant() ?? "";
+                string accel = element.Current.AcceleratorKey?.ToLowerInvariant() ?? "";
+
+                bool isPaste =
+                    _pasteNameIndicators.Any(ind => name.Contains(ind) || help.Contains(ind)) ||
+                    _pasteIdIndicators.Any(ind => id.Contains(ind)) ||
+                    _pasteAcceleratorIndicators.Any(ind => accel.Contains(ind));
+
+                if (isPaste)
+                {
+                    _logger?.LogEvent($"[Phase 1-B] Paste button detected: Name='{name}', ID='{id}', Type={ct.ProgrammaticName}", "ClipboardWatcher");
+                    
+                    // Show alert as requested
+                    ShowAlert("Paste button is pressed");
+                    
+                    // Trigger event for potential Phase 2 processing
+                    PasteDetected?.Invoke(this, new PasteDetectedEventArgs
+                    {
+                        Timestamp = DateTime.Now,
+                        ControlType = ct.ProgrammaticName,
+                        ControlName = name,
+                        ControlId = id,
+                        Accelerator = accel
+                    });
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error in paste button detection handler: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Shows an alert message box.
+        /// </summary>
+        /// <param name="message">Message to display</param>
+        private void ShowAlert(string message)
+        {
+            try
+            {
+                // Use Application.Current.Dispatcher if available, otherwise show directly
+                if (System.Windows.Application.Current != null)
+                {
+                    System.Windows.Application.Current.Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        System.Windows.MessageBox.Show(message, "ClipboardWatcher Alert", MessageBoxButton.OK, MessageBoxImage.Information);
+                    }));
+                }
+                else
+                {
+                    // Fallback to WinForms MessageBox
+                    Task.Run(() => System.Windows.Forms.MessageBox.Show(message, "ClipboardWatcher Alert", 
+                        MessageBoxButtons.OK, MessageBoxIcon.Information));
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error showing alert: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
             }
         }
         #endregion
@@ -988,5 +1158,18 @@ namespace Taktis_Lite_DLP
         public bool ShiftPressed { get; set; }
         public DateTime Timestamp { get; set; }
         public string VaultPath { get; set; } = null!;
+    }
+    
+    /// <summary>
+    /// Event arguments for paste detection events (Phase 1-B).
+    /// Contains information about detected paste operations via UI Automation.
+    /// </summary>
+    public class PasteDetectedEventArgs : EventArgs
+    {
+        public DateTime Timestamp { get; set; }
+        public string ControlType { get; set; } = "";
+        public string ControlName { get; set; } = "";
+        public string ControlId { get; set; } = "";
+        public string Accelerator { get; set; } = "";
     }
 }
