@@ -25,13 +25,26 @@ namespace Taktis_Lite_DLP
         // Constants for clipboard monitoring
         private const int WM_CLIPBOARDUPDATE = 0x031D;
         
-        // Constants for keyboard hook - Print Screen prevention
+        // Constants for keyboard hook - Print Screen prevention and paste detection
         private const int WH_KEYBOARD_LL = 13;
         private const int WM_KEYDOWN = 0x0100;
         private const int WM_SYSKEYDOWN = 0x0104;
+        private const int WM_KEYUP = 0x0101;
+        private const int WM_SYSKEYUP = 0x0105;
         private const int VK_SNAPSHOT = 0x2C; // Print Screen key
         private const int VK_MENU = 0x12; // Alt key
         private const int VK_SHIFT = 0x10; // Shift key
+        
+        // Additional constants for paste detection (Phase 1-A)
+        private const int VK_CONTROL = 0x11;
+        private const int VK_LCONTROL = 0xA2;
+        private const int VK_RCONTROL = 0xA3;
+        private const int VK_LSHIFT = 0xA0;
+        private const int VK_RSHIFT = 0xA1;
+        private const int VK_LMENU = 0xA4; // Left Alt
+        private const int VK_RMENU = 0xA5; // Right Alt
+        private const int VK_V = 0x56;
+        private const int VK_INSERT = 0x2D;
         
         // Windows API functions for clipboard monitoring
         [DllImport("user32.dll", SetLastError = true)]
@@ -112,6 +125,13 @@ namespace Taktis_Lite_DLP
         private bool _uiaInvokeSubscribed;
         private DateTime _lastPasteInvoke = DateTime.MinValue;
         private readonly TimeSpan _invokeDebounce = TimeSpan.FromMilliseconds(300);
+        
+        // Keyboard paste shortcut detection fields (Phase 1-A)
+        private volatile bool _ctrlDown;
+        private volatile bool _shiftDown;
+        private volatile bool _altDown;
+        private DateTime _lastPasteShortcutAlert = DateTime.MinValue;
+        private readonly TimeSpan _pasteShortcutDebounce = TimeSpan.FromMilliseconds(300);
         
         // Paste detection indicators (English, Indonesian, Chinese)
         private readonly string[] _pasteNameIndicators = { "paste", "tempel", "粘贴", "貼上" };
@@ -195,8 +215,19 @@ namespace Taktis_Lite_DLP
                     throw new InvalidOperationException($"Failed to register clipboard listener. Error: {error}");
                 }
                 
-                // Install keyboard hook for Print Screen prevention
-                InstallKeyboardHook();
+                // Fix #2: Install keyboard hook on UI thread (low-level hooks need message pump)
+                if (System.Windows.Application.Current != null)
+                {
+                    System.Windows.Application.Current.Dispatcher.Invoke(() =>
+                    {
+                        InstallKeyboardHook();
+                    });
+                }
+                else
+                {
+                    // Fallback: install on current thread if no WPF application context
+                    InstallKeyboardHook();
+                }
                 
                 // Start paste button detection (Phase 1-B)
                 StartPasteButtonDetection();
@@ -920,12 +951,9 @@ namespace Taktis_Lite_DLP
                 
             try
             {
-                using (var curProcess = Process.GetCurrentProcess())
-                using (var curModule = curProcess.MainModule)
-                {
-                    var hMod = GetModuleHandle(curModule.ModuleName);
-                    _keyboardHook = SetWindowsHookEx(WH_KEYBOARD_LL, _keyboardProc, hMod, 0);
-                }
+                // Fix #1: Use IntPtr.Zero for hMod parameter (recommended for low-level hooks)
+                // This avoids module handle issues with 64-bit apps, single-file publishing, etc.
+                _keyboardHook = SetWindowsHookEx(WH_KEYBOARD_LL, _keyboardProc, IntPtr.Zero, 0);
                 
                 if (_keyboardHook == IntPtr.Zero)
                 {
@@ -935,7 +963,7 @@ namespace Taktis_Lite_DLP
                 else
                 {
                     _keyboardHookInstalled = true;
-                    _logger?.LogEvent("Keyboard hook installed successfully for Print Screen prevention", "ClipboardWatcher");
+                    _logger?.LogEvent("Keyboard hook installed successfully for Print Screen prevention (using IntPtr.Zero)", "ClipboardWatcher");
                 }
             }
             catch (Exception ex)
@@ -978,7 +1006,8 @@ namespace Taktis_Lite_DLP
         
         /// <summary>
         /// Low-level keyboard hook callback procedure.
-        /// Intercepts Print Screen key combinations and blocks them.
+        /// Intercepts Print Screen key combinations and detects paste keyboard shortcuts.
+        /// Phase 1-A: Detects keyboard paste shortcuts (Ctrl+V, Shift+Insert, etc.)
         /// </summary>
         /// <param name="nCode">Hook code</param>
         /// <param name="wParam">Message identifier</param>
@@ -991,11 +1020,20 @@ namespace Taktis_Lite_DLP
                 try
                 {
                     int msgType = wParam.ToInt32();
+                    var keyInfo = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
                     
-                    // Only process key down events to prevent multiple triggers
+                    // Update modifier state tracking for paste detection (Phase 1-A)
+                    UpdateModifierState(msgType, (int)keyInfo.vkCode);
+                    
+                    // Process key down events
                     if (msgType == WM_KEYDOWN || msgType == WM_SYSKEYDOWN)
                     {
-                        var keyInfo = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
+                        // Phase 1-A: Check for paste keyboard shortcuts
+                        string pasteCombo = DetectPasteCombination((int)keyInfo.vkCode);
+                        if (pasteCombo != null)
+                        {
+                            ShowPasteShortcutAlert(pasteCombo);
+                        }
                         
                         // Check if Print Screen key was pressed
                         if (keyInfo.vkCode == VK_SNAPSHOT)
@@ -1075,6 +1113,136 @@ namespace Taktis_Lite_DLP
             
             // Pass to next hook in chain
             return CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
+        }
+        
+        #endregion
+        
+        #region Keyboard Paste Shortcut Detection (Phase 1-A)
+        
+        /// <summary>
+        /// Updates the internal modifier key state tracking for paste detection.
+        /// This helps ensure accurate detection even when GetKeyState might lag.
+        /// </summary>
+        /// <param name="msg">Windows message type</param>
+        /// <param name="vk">Virtual key code</param>
+        private void UpdateModifierState(int msg, int vk)
+        {
+            bool down = (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN);
+
+            switch (vk)
+            {
+                case VK_CONTROL:
+                case VK_LCONTROL:
+                case VK_RCONTROL:
+                    _ctrlDown = down;
+                    break;
+
+                case VK_SHIFT:
+                case VK_LSHIFT:
+                case VK_RSHIFT:
+                    _shiftDown = down;
+                    break;
+
+                case VK_MENU:
+                case VK_LMENU:
+                case VK_RMENU:
+                    _altDown = down;
+                    break;
+            }
+        }
+        
+        /// <summary>
+        /// Detects paste keyboard shortcuts based on the pressed key and current modifier states.
+        /// Supports Ctrl+V, Shift+Insert, Ctrl+Shift+V, and Ctrl+Alt+V combinations.
+        /// </summary>
+        /// <param name="vk">Virtual key code that was pressed</param>
+        /// <returns>String description of the paste combination, or null if not a paste shortcut</returns>
+        private string DetectPasteCombination(int vk)
+        {
+            // Get live modifier state using both sticky flags and GetKeyState for reliability
+            bool ctrl = _ctrlDown || (GetKeyState(VK_CONTROL) & 0x8000) != 0
+                                   || (GetKeyState(VK_LCONTROL) & 0x8000) != 0
+                                   || (GetKeyState(VK_RCONTROL) & 0x8000) != 0;
+
+            bool shift = _shiftDown || (GetKeyState(VK_SHIFT) & 0x8000) != 0
+                                     || (GetKeyState(VK_LSHIFT) & 0x8000) != 0
+                                     || (GetKeyState(VK_RSHIFT) & 0x8000) != 0;
+
+            bool alt = _altDown || (GetKeyState(VK_MENU) & 0x8000) != 0
+                                || (GetKeyState(VK_LMENU) & 0x8000) != 0
+                                || (GetKeyState(VK_RMENU) & 0x8000) != 0;
+
+            // Check for recognized paste key combinations
+            if (vk == VK_V)
+            {
+                if (ctrl && shift) return "ctrl+shift+v";
+                if (ctrl && alt) return "ctrl+alt+v";
+                if (ctrl) return "ctrl+v";
+            }
+            else if (vk == VK_INSERT)
+            {
+                if (shift) return "shift+insert";
+            }
+
+            return null;
+        }
+        
+        /// <summary>
+        /// Shows an alert for detected paste keyboard shortcuts (Phase 1-A).
+        /// Includes debounce logic to prevent duplicate alerts from key repeat.
+        /// </summary>
+        /// <param name="combination">The detected paste key combination</param>
+        private void ShowPasteShortcutAlert(string combination)
+        {
+            var now = DateTime.Now;
+            if (now - _lastPasteShortcutAlert < _pasteShortcutDebounce) return;
+            _lastPasteShortcutAlert = now;
+
+            string message = $"paste keyboard shortcut is pressed. combination: {combination}";
+            
+            _logger?.LogEvent($"[Phase 1-A] Paste keyboard shortcut detected: {combination}", "ClipboardWatcher");
+
+            try
+            {
+                // Show alert using the same method as paste button detection
+                if (System.Windows.Application.Current != null)
+                {
+                    System.Windows.Application.Current.Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        try
+                        {
+                            System.Windows.MessageBox.Show(message, "ClipboardWatcher Alert", MessageBoxButton.OK, MessageBoxImage.Information);
+                        }
+                        catch (Exception ex)
+                        {
+                            _logger?.LogEvent($"Error showing paste shortcut alert (WPF): {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+                        }
+                    }));
+                }
+                else
+                {
+                    // Fallback to WinForms MessageBox on background thread
+                    Task.Run(() =>
+                    {
+                        try
+                        {
+                            System.Windows.Forms.MessageBox.Show(
+                                message,
+                                "ClipboardWatcher Alert",
+                                System.Windows.Forms.MessageBoxButtons.OK,
+                                System.Windows.Forms.MessageBoxIcon.Information);
+                        }
+                        catch (Exception ex)
+                        {
+                            _logger?.LogEvent($"Error showing paste shortcut alert (WinForms): {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+                        }
+                    });
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error showing paste shortcut alert: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+            }
         }
         
         #endregion
