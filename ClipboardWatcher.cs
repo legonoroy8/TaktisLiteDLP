@@ -87,6 +87,16 @@ namespace Taktis_Lite_DLP
         [DllImport("user32.dll")]
         private static extern short GetKeyState(int nVirtKey);
 
+        // Foreground window + metadata
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+        private static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+
+        [DllImport("user32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+        private static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+
         private const uint PROCESS_QUERY_INFORMATION = 0x0400;
         private const uint PROCESS_VM_READ = 0x0010;
         
@@ -413,6 +423,20 @@ namespace Taktis_Lite_DLP
                         ControlId = id,
                         Accelerator = accel
                     });
+                    
+                    // AFTER showing "Paste button is pressed" alert
+                    try
+                    {
+                        // D — capture and announce foreground context
+                        var snapshot = CaptureContextSnapshot();
+                        // N — compute normalization from context snapshot
+                        var normalization = ComputeNormalization(snapshot);
+                        // (Next steps will pass 'snapshot' and 'normalization' into FG/DE/H as you implement them.)
+                    }
+                    catch (Exception ctxEx)
+                    {
+                        _logger?.LogEvent($"[D] Error after UIA paste alert: {ctxEx.Message}", "ClipboardWatcher", LogLevel.Warning);
+                    }
                 }
             }
             catch (Exception ex)
@@ -447,6 +471,261 @@ namespace Taktis_Lite_DLP
             catch (Exception ex)
             {
                 _logger?.LogEvent($"Error showing alert: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Synchronous version to get exe path from PID (used by ContextSnapshot).
+        /// </summary>
+        private string GetProcessPathSync(uint processId)
+        {
+            IntPtr processHandle = IntPtr.Zero;
+            try
+            {
+                processHandle = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, false, processId);
+                if (processHandle == IntPtr.Zero) return string.Empty;
+
+                var pathBuffer = new StringBuilder(1024);
+                uint result = GetModuleFileNameEx(processHandle, IntPtr.Zero, pathBuffer, pathBuffer.Capacity);
+                return result > 0 ? pathBuffer.ToString() : string.Empty;
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"[D] GetProcessPathSync error for PID {processId}: {ex.Message}", "ClipboardWatcher", LogLevel.Warning);
+                return string.Empty;
+            }
+            finally
+            {
+                if (processHandle != IntPtr.Zero) CloseHandle(processHandle);
+            }
+        }
+        
+        /// <summary>
+        /// Capture foreground window context (D): hwnd, pid, exe, title, class, timestamp.
+        /// Also logs and shows an alert for immediate visual verification.
+        /// </summary>
+        private ContextSnapshot CaptureContextSnapshot()
+        {
+            try
+            {
+                var hwnd = GetForegroundWindow();
+                var ts = DateTime.Now;
+
+                if (hwnd == IntPtr.Zero)
+                {
+                    var emptySnap = new ContextSnapshot
+                    {
+                        Hwnd = IntPtr.Zero,
+                        Pid = 0,
+                        ExePath = "",
+                        ProcessName = "",
+                        WindowTitle = "",
+                        WindowClass = "",
+                        Timestamp = ts
+                    };
+
+                    _logger?.LogEvent("[D] No foreground window (HWND=0).", "ClipboardWatcher", LogLevel.Warning);
+                    ShowAlert("[D] No foreground window detected.");
+                    return emptySnap;
+                }
+
+                // PID
+                GetWindowThreadProcessId(hwnd, out uint pid);
+
+                // Title
+                var titleSb = new StringBuilder(1024);
+                _ = GetWindowText(hwnd, titleSb, titleSb.Capacity);
+                string title = titleSb.ToString();
+
+                // Class
+                var classSb = new StringBuilder(256);
+                _ = GetClassName(hwnd, classSb, classSb.Capacity);
+                string wclass = classSb.ToString();
+
+                // Exe path + process name
+                string exePath = GetProcessPathSync(pid);
+                string procName = string.IsNullOrEmpty(exePath)
+                    ? (pid == 0 ? "" : $"pid:{pid}")
+                    : Path.GetFileName(exePath);
+
+                var snap = new ContextSnapshot
+                {
+                    Hwnd = hwnd,
+                    Pid = pid,
+                    ExePath = exePath,
+                    ProcessName = procName,
+                    WindowTitle = title,
+                    WindowClass = wclass,
+                    Timestamp = ts
+                };
+
+                // Log + Alert
+                _logger?.LogEvent(
+                    $"[D] Foreground snapshot: PID={pid}, exe='{procName}', path='{exePath}', title='{title}', class='{wclass}', at={ts:HH:mm:ss.fff}",
+                    "ClipboardWatcher");
+
+                ShowAlert(
+                    $"[D] Foreground Context\n" +
+                    $"PID={pid}\n" +
+                    $"exe={procName}\n" +
+                    $"title={title}\n" +
+                    $"class={wclass}");
+
+                return snap;
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"[D] CaptureContextSnapshot error: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+                ShowAlert($"[D] Error capturing context: {ex.Message}");
+                return new ContextSnapshot
+                {
+                    Hwnd = IntPtr.Zero,
+                    Pid = 0,
+                    ExePath = "",
+                    ProcessName = "",
+                    WindowTitle = "",
+                    WindowClass = "",
+                    Timestamp = DateTime.Now
+                };
+            }
+        }
+        
+        // -------------- Normalization lookups (wired to your sources) --------------
+
+        /// <summary>
+        /// Use the single source of truth from ProgramScanner
+        /// </summary>
+        private static bool IsKnownBrowserExe(string exeName)
+        {
+            // exeName should be lowercased already, but BrowserExeNames is case-insensitive anyway.
+            return TaktisLiteDLP.ProgramScanner.BrowserExeNames.Contains(exeName);
+        }
+
+        /// <summary>
+        /// COM-supported apps (based on your future resolvers list, no COM calls yet)
+        /// </summary>
+        private static readonly HashSet<string> _comSupportedExeNames = new(StringComparer.OrdinalIgnoreCase)
+        {
+            // Office
+            "winword.exe",       // WordPathResolver
+            "excel.exe",         // ExcelPathResolver
+            "powerpnt.exe",      // PowerPointPathResolver
+            "msaccess.exe",      // AccessPathResolver
+            "onenote.exe",       // OneNotePathResolver (best-effort)
+
+            // Adobe / PDF
+            "acrobat.exe",       // AcrobatPathResolver (full Acrobat only; NOT Reader)
+            // (Reader is usually acrord32.exe; not listed in your COM list)
+
+            // LibreOffice (single launcher + module exes if you decide to target them later)
+            "soffice.bin",       // LibreOfficePathResolver (umbrella launcher)
+            "swriter.exe",
+            "scalc.exe",
+            "simpress.exe",
+
+            // Development
+            "devenv.exe",        // VisualStudioPathResolver
+
+            // Context helper
+            "explorer.exe",      // ExplorerContextResolver
+
+            // Adobe Creative
+            "photoshop.exe"      // PhotoshopPathResolver
+        };
+
+        /// <summary>
+        /// Localized "unsaved/untitled" tokens (expand later)
+        /// </summary>
+        private static readonly string[] _unsavedTokens = {
+            "untitled","noname","new","document","book","presentation",
+            "无标题","無題","新建"
+        };
+
+        /// <summary>
+        /// Very basic filename-from-title parser: "<name.ext> - App" or "App - <name.ext>"
+        /// </summary>
+        private string? TryExtractFilenameFromTitle(string title)
+        {
+            if (string.IsNullOrWhiteSpace(title)) return null;
+
+            var parts = title.Split(new[] { " - ", " — ", " – " }, StringSplitOptions.RemoveEmptyEntries);
+            foreach (var p in parts)
+            {
+                var token = p.Trim().Trim('"');
+                if (token.Contains('.') &&
+                    !token.Contains(Path.DirectorySeparatorChar) &&
+                    !token.Contains(Path.AltDirectorySeparatorChar) &&
+                    token.Length <= 255)
+                {
+                    return token;
+                }
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Checks if filename looks unsaved/untitled
+        /// </summary>
+        private bool LooksUnsaved(string? filenameOrTitleToken)
+        {
+            if (string.IsNullOrWhiteSpace(filenameOrTitleToken)) return true; // conservative
+            var s = filenameOrTitleToken.Trim().ToLowerInvariant();
+
+            if (_unsavedTokens.Any(t => s.StartsWith(t))) return true;
+            if (!s.Contains('.')) return true;
+
+            return false;
+        }
+        
+        /// <summary>
+        /// Compute Normalization (N) from the D snapshot:
+        /// IsBrowser, IsKnownComApp, TitleFilename (parsed from title), IsTitleUnsaved.
+        /// Logs and shows an alert for visual verification.
+        /// </summary>
+        private NormalizationResult ComputeNormalization(ContextSnapshot d)
+        {
+            try
+            {
+                var exePath = d.ExePath ?? string.Empty;
+                var exeName = Path.GetFileName(exePath).ToLowerInvariant();
+
+                bool isBrowser = IsKnownBrowserExe(exeName);
+                bool isKnownComApp = _comSupportedExeNames.Contains(exeName);
+
+                string? titleFilename = TryExtractFilenameFromTitle(d.WindowTitle ?? string.Empty);
+                bool isTitleUnsaved = LooksUnsaved(titleFilename ?? d.WindowTitle);
+
+                // Log + Alert
+                _logger?.LogEvent(
+                    $"[N] Browser={isBrowser}, KnownCOM={isKnownComApp}, TitleFilename='{titleFilename ?? ""}', Unsaved={isTitleUnsaved}",
+                    "ClipboardWatcher");
+
+                ShowAlert(
+                    $"[N] Normalization\n" +
+                    $"Browser={isBrowser}\n" +
+                    $"KnownCOM={isKnownComApp}\n" +
+                    $"TitleFilename={titleFilename}\n" +
+                    $"Unsaved={isTitleUnsaved}");
+
+                return new NormalizationResult
+                {
+                    IsBrowser = isBrowser,
+                    IsKnownComApp = isKnownComApp,
+                    TitleFilename = titleFilename,
+                    IsTitleUnsaved = isTitleUnsaved
+                };
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"[N] ComputeNormalization error: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+                ShowAlert($"[N] Error: {ex.Message}");
+                return new NormalizationResult
+                {
+                    IsBrowser = false,
+                    IsKnownComApp = false,
+                    TitleFilename = null,
+                    IsTitleUnsaved = true // conservative when unknown
+                };
             }
         }
         #endregion
@@ -1243,6 +1522,20 @@ namespace Taktis_Lite_DLP
             {
                 _logger?.LogEvent($"Error showing paste shortcut alert: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
             }
+            
+            // AFTER showing the paste shortcut alert
+            try
+            {
+                // D — capture and announce foreground context
+                var snapshot = CaptureContextSnapshot();
+                // N — compute normalization from context snapshot
+                var normalization = ComputeNormalization(snapshot);
+                // (Next steps will pass 'snapshot' and 'normalization' into FG/DE/H as you implement them.)
+            }
+            catch (Exception ctxEx)
+            {
+                _logger?.LogEvent($"[D] Error after paste shortcut alert: {ctxEx.Message}", "ClipboardWatcher", LogLevel.Warning);
+            }
         }
         
         #endregion
@@ -1339,5 +1632,30 @@ namespace Taktis_Lite_DLP
         public string ControlName { get; set; } = "";
         public string ControlId { get; set; } = "";
         public string Accelerator { get; set; } = "";
+    }
+    
+    /// <summary>
+    /// Immutable snapshot of the current foreground context (D).
+    /// </summary>
+    public sealed class ContextSnapshot
+    {
+        public IntPtr Hwnd { get; init; }
+        public uint Pid { get; init; }
+        public string ExePath { get; init; } = "";
+        public string ProcessName { get; init; } = "";
+        public string WindowTitle { get; init; } = "";
+        public string WindowClass { get; init; } = "";
+        public DateTime Timestamp { get; init; }
+    }
+    
+    /// <summary>
+    /// Normalization results (N) computed from context snapshot.
+    /// </summary>
+    public sealed class NormalizationResult
+    {
+        public bool IsBrowser { get; init; }
+        public bool IsKnownComApp { get; init; }
+        public string? TitleFilename { get; init; }
+        public bool IsTitleUnsaved { get; init; }
     }
 }

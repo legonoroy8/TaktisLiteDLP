@@ -74,7 +74,7 @@ namespace TaktisLiteDLP
             {"outlook.exe", "Microsoft Outlook"},
             
             // LibreOffice
-            {"soffice.exe", "LibreOffice"},
+            {"soffice.bin", "LibreOffice"},
             {"swriter.exe", "LibreOffice Writer"},
             {"scalc.exe", "LibreOffice Calc"},
             {"simpress.exe", "LibreOffice Impress"},
@@ -121,6 +121,15 @@ namespace TaktisLiteDLP
             {"python.exe", "Python"},
             {"java.exe", "Java"},
             {"javaw.exe", "Java"}
+        };
+
+        /// <summary>
+        /// Browser executable names for normalization checks
+        /// Single source of truth for browser detection
+        /// </summary>
+        public static readonly HashSet<string> BrowserExeNames = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "chrome.exe", "firefox.exe", "msedge.exe", "iexplore.exe", "opera.exe"
         };
 
         /// <summary>
