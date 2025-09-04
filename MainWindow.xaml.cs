@@ -1762,6 +1762,14 @@ namespace TaktisLiteDLP
                 if (success)
                 {
                     _logger?.LogEvent("Unified file operation detector started successfully (no dialog)", "MainWindow");
+                    
+                    // IMPORTANT: Inject the backup manager from FileSystemOperationDetector into ClipboardWatcher
+                    // This ensures ClipboardWatcher uses the same GitLikeBackupManager instance that has the populated protected files list
+                    if (_clipboardWatcher != null && _fileOperationDetector != null)
+                    {
+                        _clipboardWatcher.SetBackupManager(_fileOperationDetector.BackupManager);
+                        _logger?.LogEvent("GitLikeBackupManager injected into ClipboardWatcher for filename-based protection (no dialog)", "MainWindow");
+                    }
                 }
                 else
                 {
@@ -1825,6 +1833,14 @@ namespace TaktisLiteDLP
                     _lastConfiguredVaultPath = vaultPath;
                     _vaultConfigurationCompleted = true;
                     
+                    // IMPORTANT: Inject the backup manager from FileSystemOperationDetector into ClipboardWatcher
+                    // This ensures ClipboardWatcher uses the same GitLikeBackupManager instance that has the populated protected files list
+                    if (_clipboardWatcher != null && _fileOperationDetector != null)
+                    {
+                        _clipboardWatcher.SetBackupManager(_fileOperationDetector.BackupManager);
+                        _logger?.LogEvent("GitLikeBackupManager injected into ClipboardWatcher for filename-based protection", "MainWindow");
+                    }
+                    
                     // Complete the progress dialog
                     await Dispatcher.InvokeAsync(() =>
                     {
@@ -1864,6 +1880,13 @@ namespace TaktisLiteDLP
                 // Stop unified file operation detector
                 if (_fileOperationDetector != null)
                 {
+                    // Clear backup manager from ClipboardWatcher before disposing FileSystemOperationDetector
+                    if (_clipboardWatcher != null)
+                    {
+                        _clipboardWatcher.SetBackupManager(null);
+                        _logger?.LogEvent("GitLikeBackupManager cleared from ClipboardWatcher", "MainWindow");
+                    }
+                    
                     // Unsubscribe from events
                     _fileOperationDetector.MoveOperationDetected -= OnMoveOperationDetected;
                     _fileOperationDetector.DeleteOperationDetected -= OnDeleteOperationDetected;

@@ -125,6 +125,15 @@ namespace Taktis_Lite_DLP
         private SettingsManager _settingsManager;
         private bool _disposed = false;
         
+        // F/G fields: backup manager ref and protected filename index
+        private TaktisLiteDLP.GitLikeBackupManager? _backupManager;
+        // Cached, case-insensitive, filename-only index (e.g., "Report.docx")
+        private HashSet<string>? _protectedFilenameIndex;
+        private readonly object _protectedIndexLock = new();
+        // Debug storage for troubleshooting F/G operations
+        private List<string> _lastRawProtectedFiles = new();
+        private List<string> _lastProcessedFilenames = new();
+        
         // Keyboard hook fields for Print Screen prevention
         private IntPtr _keyboardHook = IntPtr.Zero;
         private LowLevelKeyboardProc _keyboardProc;
@@ -160,12 +169,25 @@ namespace Taktis_Lite_DLP
         /// </summary>
         /// <param name="vaultPath">Path to the secure vault folder</param>
         /// <param name="logger">Logger instance for recording events</param>
-        public ClipboardWatcher(string vaultPath, Logger logger, SettingsManager? settingsManager = null)
+        /// <param name="settingsManager">Settings manager instance</param>
+        /// <param name="backupManager">Backup manager for protected file index (Steps 4-5)</param>
+        public ClipboardWatcher(
+            string vaultPath, 
+            Logger logger, 
+            SettingsManager? settingsManager = null,
+            TaktisLiteDLP.GitLikeBackupManager? backupManager = null)
         {
             _vaultPath = vaultPath ?? throw new ArgumentNullException(nameof(vaultPath));
             _logger = logger ?? throw new ArgumentNullException(nameof(logger));
             _settingsManager = settingsManager ?? SettingsManager.Instance;
             _authorizedProcesses = new HashSet<string>();
+            
+            _backupManager = backupManager;
+            if (_backupManager != null)
+            {
+                _backupManager.FileProtectionChanged += OnProtectedListChanged;
+                _backupManager.CommitCreated += OnBackupCommitCreated;
+            }
             
             // Initialize keyboard hook procedure (keep reference to prevent GC)
             _keyboardProc = KeyboardHookCallback;
@@ -309,6 +331,42 @@ namespace Taktis_Lite_DLP
                 }
             }
         }
+        
+        /// <summary>
+        /// Sets the GitLikeBackupManager instance for filename-based protection.
+        /// This allows late injection of the backup manager after FileSystemOperationDetector initialization.
+        /// </summary>
+        /// <param name="backupManager">GitLikeBackupManager instance to use for protected filename index</param>
+        public void SetBackupManager(TaktisLiteDLP.GitLikeBackupManager? backupManager)
+        {
+            // Unsubscribe from old backup manager events if any
+            if (_backupManager != null)
+            {
+                _backupManager.FileProtectionChanged -= OnProtectedListChanged;
+                _backupManager.CommitCreated -= OnBackupCommitCreated;
+            }
+            
+            _backupManager = backupManager;
+            
+            // Subscribe to new backup manager events if provided
+            if (_backupManager != null)
+            {
+                _backupManager.FileProtectionChanged += OnProtectedListChanged;
+                _backupManager.CommitCreated += OnBackupCommitCreated;
+                
+                _logger?.LogEvent("Backup manager set for ClipboardWatcher - filename-based protection enabled", "ClipboardWatcher");
+                
+                // Clear cached index to force rebuild on next access
+                lock (_protectedIndexLock)
+                {
+                    _protectedFilenameIndex = null;
+                }
+            }
+            else
+            {
+                _logger?.LogEvent("Backup manager cleared from ClipboardWatcher - filename-based protection disabled", "ClipboardWatcher");
+            }
+        }
         #endregion
         
         #region Paste Button Detection (Phase 1-B)
@@ -431,7 +489,8 @@ namespace Taktis_Lite_DLP
                         var snapshot = CaptureContextSnapshot();
                         // N — compute normalization from context snapshot
                         var normalization = ComputeNormalization(snapshot);
-                        // (Next steps will pass 'snapshot' and 'normalization' into FG/DE/H as you implement them.)
+                        // F/G — filename extraction and protection decision
+                        _ = Task.Run(() => RunFGAsync(snapshot, normalization));
                     }
                     catch (Exception ctxEx)
                     {
@@ -726,6 +785,170 @@ namespace Taktis_Lite_DLP
                     TitleFilename = null,
                     IsTitleUnsaved = true // conservative when unknown
                 };
+            }
+        }
+        
+        // -------------- F/G Implementation: Filename extraction and protection decision --------------
+        
+        /// <summary>
+        /// Event handlers for GitLikeBackupManager events (invalidate protected index)
+        /// </summary>
+        private void OnProtectedListChanged(object? sender, TaktisLiteDLP.FileProtectionEventArgs e)
+        {
+            lock (_protectedIndexLock) _protectedFilenameIndex = null;
+            _logger?.LogEvent("[FG] Protected index invalidated: FileProtectionChanged.", "ClipboardWatcher");
+        }
+        
+        private void OnBackupCommitCreated(object? sender, TaktisLiteDLP.BackupCommitEventArgs e)
+        {
+            lock (_protectedIndexLock) _protectedFilenameIndex = null;
+            _logger?.LogEvent("[FG] Protected index invalidated: CommitCreated.", "ClipboardWatcher");
+        }
+        
+        /// <summary>
+        /// Build the protected filename index from GitLikeBackupManager
+        /// Also stores raw data for debugging display
+        /// </summary>
+        private HashSet<string> GetProtectedFilenameIndex()
+        {
+            try
+            {
+                if (_backupManager == null)
+                {
+                    _logger?.LogEvent("[FG] No GitLikeBackupManager; protected index empty.", "ClipboardWatcher", LogLevel.Warning);
+                    return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                }
+                
+                var rawProtectedFiles = _backupManager.GetProtectedFiles().ToList();
+                var names = rawProtectedFiles
+                    .Select(p => Path.GetFileName(p))         // keep only filename
+                    .Where(n => !string.IsNullOrWhiteSpace(n))
+                    .Select(n => n.Trim());
+                
+                var set = new HashSet<string>(names, StringComparer.OrdinalIgnoreCase);
+                _logger?.LogEvent($"[FG] Rebuilt protected filename index, count={set.Count}.", "ClipboardWatcher");
+                
+                // Store for debugging display
+                _lastRawProtectedFiles = rawProtectedFiles;
+                _lastProcessedFilenames = set.ToList();
+                
+                return set;
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"[FG] Error building protected index: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+                _lastRawProtectedFiles = new List<string> { $"ERROR: {ex.Message}" };
+                _lastProcessedFilenames = new List<string>();
+                return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            }
+        }
+        
+        /// <summary>
+        /// Helper to access protected filename index with caching
+        /// </summary>
+        private HashSet<string> ProtectedFilenameIndex
+        {
+            get
+            {
+                lock (_protectedIndexLock)
+                {
+                    _protectedFilenameIndex ??= GetProtectedFilenameIndex();
+                    return _protectedFilenameIndex;
+                }
+            }
+        }
+        
+        /// <summary>
+        /// F — Extract filename from N (NormalizationResult)
+        /// Reuses the existing title parser; prefers N.TitleFilename
+        /// </summary>
+        private string? ExtractFilenameFromNormalization(NormalizationResult n)
+        {
+            // Only use what N found. If null ⇒ we failed already.
+            if (string.IsNullOrWhiteSpace(n?.TitleFilename))
+                return null;
+            
+            return n.TitleFilename.Trim();
+        }
+        
+        /// <summary>
+        /// Normalize filename for matching (basic cleanup)
+        /// </summary>
+        private static string? NormalizeFilenameForMatch(string? filename)
+        {
+            if (string.IsNullOrWhiteSpace(filename)) return null;
+            return filename.Trim().ToLowerInvariant();
+        }
+        
+        /// <summary>
+        /// Decision types for F/G processing
+        /// </summary>
+        private enum FGDecision { AllowProtected, FlagNotProtected, FlagNoFilename }
+        
+        /// <summary>
+        /// G — "first-match wins" filename decision against protected file index
+        /// </summary>
+        private (FGDecision decision, string reason) DecideProtectionByFilename(string? filename, NormalizationResult n)
+        {
+            if (string.IsNullOrWhiteSpace(filename))
+                return (FGDecision.FlagNoFilename, "No filename available");
+            
+            if (n?.IsTitleUnsaved == true)
+                return (FGDecision.FlagNotProtected, "Unsaved/untitled");
+            
+            var normalized = NormalizeFilenameForMatch(filename);
+            if (string.IsNullOrEmpty(normalized))
+                return (FGDecision.FlagNoFilename, "Empty filename after normalization");
+            
+            var index = ProtectedFilenameIndex;
+            if (index.Contains(normalized))
+                return (FGDecision.AllowProtected, "Matched protected filename");
+            
+            return (FGDecision.FlagNotProtected, "No match in protected index");
+        }
+        
+        /// <summary>
+        /// Orchestrator — RunFGAsync (one combined alert for F/G)
+        /// Call this right after you compute D and N
+        /// </summary>
+        private async Task RunFGAsync(ContextSnapshot d, NormalizationResult n)
+        {
+            try
+            {
+                var filename = ExtractFilenameFromNormalization(n);
+                var (decision, reason) = DecideProtectionByFilename(filename, n);
+                
+                var resultText = decision switch
+                {
+                    FGDecision.AllowProtected => "ALLOW (protected)",
+                    FGDecision.FlagNotProtected => "FLAG (not protected)",
+                    FGDecision.FlagNoFilename => "FLAG (no filename)",
+                    _ => "FLAG"
+                };
+                
+                // Get debug information about the protected lists
+                var rawFiles = string.Join(", ", _lastRawProtectedFiles.Take(10)); // Show first 10
+                var processedFiles = string.Join(", ", _lastProcessedFilenames.Take(10)); // Show first 10
+                var rawCount = _lastRawProtectedFiles.Count;
+                var processedCount = _lastProcessedFilenames.Count;
+                
+                var msg =
+                    $"[F/G] Filename='{filename ?? "<none>"}\n" +
+                    $"Decision={resultText}\n" +
+                    $"Reason={reason}\n" +
+                    $"\n--- DEBUG INFO ---\n" +
+                    $"GitLikeBackup Raw Files ({rawCount}): {(rawCount > 0 ? rawFiles : "<empty>")}" +
+                    $"{(rawCount > 10 ? "..." : "")}\n" +
+                    $"G Processed Filenames ({processedCount}): {(processedCount > 0 ? processedFiles : "<empty>")}" +
+                    $"{(processedCount > 10 ? "..." : "")}";
+                
+                _logger?.LogEvent(msg.Replace('\n', ' '), "ClipboardWatcher");
+                ShowAlert(msg);
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"[F/G] Error running F/G: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+                ShowAlert($"[F/G] Error: {ex.Message}");
             }
         }
         #endregion
@@ -1530,7 +1753,8 @@ namespace Taktis_Lite_DLP
                 var snapshot = CaptureContextSnapshot();
                 // N — compute normalization from context snapshot
                 var normalization = ComputeNormalization(snapshot);
-                // (Next steps will pass 'snapshot' and 'normalization' into FG/DE/H as you implement them.)
+                // F/G — filename extraction and protection decision
+                _ = Task.Run(() => RunFGAsync(snapshot, normalization));
             }
             catch (Exception ctxEx)
             {
@@ -1560,6 +1784,13 @@ namespace Taktis_Lite_DLP
             {
                 if (disposing)
                 {
+                    // Unsubscribe from backup manager events
+                    if (_backupManager != null)
+                    {
+                        _backupManager.FileProtectionChanged -= OnProtectedListChanged;
+                        _backupManager.CommitCreated -= OnBackupCommitCreated;
+                    }
+                    
                     // Stop monitoring first
                     if (_isMonitoring)
                     {

@@ -204,6 +204,16 @@ namespace TaktisLiteDLP
 
         #endregion
 
+        #region Public Properties
+        
+        /// <summary>
+        /// Gets the GitLikeBackupManager instance used by this detector
+        /// This allows other components to share the same backup manager instance
+        /// </summary>
+        public GitLikeBackupManager BackupManager => _backupManager;
+        
+        #endregion
+
         #region Public Methods
 
         /// <summary>
