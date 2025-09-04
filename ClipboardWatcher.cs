@@ -489,8 +489,8 @@ namespace Taktis_Lite_DLP
                         var snapshot = CaptureContextSnapshot();
                         // N — compute normalization from context snapshot
                         var normalization = ComputeNormalization(snapshot);
-                        // F/G — filename extraction and protection decision
-                        _ = Task.Run(() => RunFGAsync(snapshot, normalization));
+                        // H/E1 — coordinated decision with destination evidence + filename fallback
+                        _ = Task.Run(() => RunHEAsync(snapshot, normalization));
                     }
                     catch (Exception ctxEx)
                     {
@@ -684,9 +684,6 @@ namespace Taktis_Lite_DLP
 
             // Development
             "devenv.exe",        // VisualStudioPathResolver
-
-            // Context helper
-            "explorer.exe",      // ExplorerContextResolver
 
             // Adobe Creative
             "photoshop.exe"      // PhotoshopPathResolver
@@ -885,6 +882,108 @@ namespace Taktis_Lite_DLP
         /// </summary>
         private enum FGDecision { AllowProtected, FlagNotProtected, FlagNoFilename }
         
+        // ---------------- H/E1: Coordinator + Destination Evidence ----------------
+
+        private enum EvidenceType
+        {
+            Unknown = 0,
+            BrowserFlag = 1,
+            // PathFlag = 2,   // reserved for future E2 (path/handle based)
+        }
+
+        private sealed class DecisionEvidence
+        {
+            public EvidenceType Type { get; init; } = EvidenceType.Unknown;
+            public string Reason { get; init; } = "No destination evidence";
+        }
+
+        // Final decision surface (what H outputs)
+        private enum FinalDecision
+        {
+            Allow = 0,
+            Flag = 1
+        }
+
+        /// <summary>
+        /// E1: Build destination evidence from normalization result.
+        /// Currently only implements browser detection fast path.
+        /// </summary>
+        /// <param name="normalization">Normalization result containing IsBrowser flag</param>
+        /// <returns>Evidence about paste destination</returns>
+        private DecisionEvidence BuildDestinationEvidence(NormalizationResult normalization)
+        {
+            // E1: Browser detection fast path
+            if (normalization.IsBrowser)
+            {
+                return new DecisionEvidence
+                {
+                    Type = EvidenceType.BrowserFlag,
+                    Reason = "Browser detected from normalization"
+                };
+            }
+
+            // No evidence found
+            return new DecisionEvidence
+            {
+                Type = EvidenceType.Unknown,
+                Reason = "Not a browser or other evidence type"
+            };
+        }
+
+        /// <summary>
+        /// H: Coordinate final decision based on evidence precedence and filename fallback.
+        /// Precedence: BrowserFlag -> FG decision
+        /// </summary>
+        /// <param name="evidence">Destination evidence</param>
+        /// <param name="fgDecision">Fallback filename-based decision</param>
+        /// <returns>Final coordinated decision</returns>
+        private FinalDecision CoordinateFinalDecision(DecisionEvidence evidence, FGDecision fgDecision)
+        {
+            // Higher precedence evidence types override filename decision
+            switch (evidence.Type)
+            {
+                case EvidenceType.BrowserFlag:
+                    _logger?.LogEvent($"H: Browser evidence overrides filename decision. Reason: {evidence.Reason}", "ClipboardWatcher");
+                    return FinalDecision.Flag; // Always flag pastes to browsers
+                    
+                case EvidenceType.Unknown:
+                default:
+                    // Fall back to filename-based decision
+                    _logger?.LogEvent($"H: Using filename fallback decision. Evidence reason: {evidence.Reason}", "ClipboardWatcher");
+                    return fgDecision switch
+                    {
+                        FGDecision.AllowProtected => FinalDecision.Allow,
+                        FGDecision.FlagNotProtected or FGDecision.FlagNoFilename => FinalDecision.Flag,
+                        _ => FinalDecision.Flag // default safe
+                    };
+            }
+        }
+        
+        /// <summary>
+        /// FG evaluation helper - pure decision logic without side effects.
+        /// Returns decision, reason, and debug info for reuse.
+        /// </summary>
+        private (FGDecision decision, string reason, string debugInfo) EvaluateFGDecision(ContextSnapshot d, NormalizationResult n)
+        {
+            var filename = ExtractFilenameFromNormalization(n);
+            var (decision, reason) = DecideProtectionByFilename(filename, n);
+            
+            // Get debug information about the protected lists (same as RunFGAsync)
+            var rawFiles = string.Join(", ", _lastRawProtectedFiles.Take(10)); // Show first 10
+            var processedFiles = string.Join(", ", _lastProcessedFilenames.Take(10)); // Show first 10
+            var rawCount = _lastRawProtectedFiles.Count;
+            var processedCount = _lastProcessedFilenames.Count;
+            
+            var debugInfo =
+                $"Filename='{filename ?? "<none>"}' " +
+                $"GitLikeBackup Raw Files ({rawCount}): {(rawCount > 0 ? rawFiles : "<empty>")}" +
+                $"{(rawCount > 10 ? "..." : "")} " +
+                $"G Processed Filenames ({processedCount}): {(processedCount > 0 ? processedFiles : "<empty>")}" +
+                $"{(processedCount > 10 ? "..." : "")}";
+            
+            return (decision, reason, debugInfo);
+        }
+        
         /// <summary>
         /// G — "first-match wins" filename decision against protected file index
         /// </summary>
@@ -915,8 +1014,7 @@ namespace Taktis_Lite_DLP
         {
             try
             {
-                var filename = ExtractFilenameFromNormalization(n);
-                var (decision, reason) = DecideProtectionByFilename(filename, n);
+                var (decision, reason, debugInfo) = EvaluateFGDecision(d, n);
                 
                 var resultText = decision switch
                 {
@@ -926,21 +1024,10 @@ namespace Taktis_Lite_DLP
                     _ => "FLAG"
                 };
                 
-                // Get debug information about the protected lists
-                var rawFiles = string.Join(", ", _lastRawProtectedFiles.Take(10)); // Show first 10
-                var processedFiles = string.Join(", ", _lastProcessedFilenames.Take(10)); // Show first 10
-                var rawCount = _lastRawProtectedFiles.Count;
-                var processedCount = _lastProcessedFilenames.Count;
-                
                 var msg =
-                    $"[F/G] Filename='{filename ?? "<none>"}\n" +
+                    $"[F/G] {debugInfo}\n" +
                     $"Decision={resultText}\n" +
-                    $"Reason={reason}\n" +
-                    $"\n--- DEBUG INFO ---\n" +
-                    $"GitLikeBackup Raw Files ({rawCount}): {(rawCount > 0 ? rawFiles : "<empty>")}" +
-                    $"{(rawCount > 10 ? "..." : "")}\n" +
-                    $"G Processed Filenames ({processedCount}): {(processedCount > 0 ? processedFiles : "<empty>")}" +
-                    $"{(processedCount > 10 ? "..." : "")}";
+                    $"Reason={reason}";
                 
                 _logger?.LogEvent(msg.Replace('\n', ' '), "ClipboardWatcher");
                 ShowAlert(msg);
@@ -949,6 +1036,47 @@ namespace Taktis_Lite_DLP
             {
                 _logger?.LogEvent($"[F/G] Error running F/G: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
                 ShowAlert($"[F/G] Error: {ex.Message}");
+            }
+        }
+        
+        /// <summary>
+        /// H/E1 Orchestrator — RunHEAsync (combined destination evidence + filename decision)
+        /// Replaces RunFGAsync calls for coordinated decision making.
+        /// </summary>
+        private async Task RunHEAsync(ContextSnapshot d, NormalizationResult n)
+        {
+            try
+            {
+                // E1: Build destination evidence from normalization result
+                var evidence = BuildDestinationEvidence(n);
+                
+                // FG: Get filename-based decision as fallback
+                var (fgDecision, fgReason, fgDebugInfo) = EvaluateFGDecision(d, n);
+                
+                // H: Coordinate final decision
+                var finalDecision = CoordinateFinalDecision(evidence, fgDecision);
+                
+                // Format results for single alert/log
+                var finalResultText = finalDecision switch
+                {
+                    FinalDecision.Allow => "ALLOW",
+                    FinalDecision.Flag => "FLAG",
+                    _ => "FLAG" // default safe
+                };
+                
+                var msg =
+                    $"[H/E1] {fgDebugInfo}\n" +
+                    $"Evidence: {evidence.Type} - {evidence.Reason}\n" +
+                    $"FG Fallback: {fgReason}\n" +
+                    $"Final Decision: {finalResultText}";
+                
+                _logger?.LogEvent(msg.Replace('\n', ' '), "ClipboardWatcher");
+                ShowAlert(msg);
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"[H/E1] Error running H/E1: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+                ShowAlert($"[H/E1] Error: {ex.Message}");
             }
         }
         #endregion
@@ -1753,8 +1881,8 @@ namespace Taktis_Lite_DLP
                 var snapshot = CaptureContextSnapshot();
                 // N — compute normalization from context snapshot
                 var normalization = ComputeNormalization(snapshot);
-                // F/G — filename extraction and protection decision
-                _ = Task.Run(() => RunFGAsync(snapshot, normalization));
+                // H/E1 — coordinated decision with destination evidence + filename fallback
+                _ = Task.Run(() => RunHEAsync(snapshot, normalization));
             }
             catch (Exception ctxEx)
             {
