@@ -84,6 +84,12 @@ namespace TaktisLiteDLP
         private readonly ConcurrentQueue<string> _pendingCommitFiles = new ConcurrentQueue<string>();
         private Timer _checkTimer;
         private Timer _periodicCommitTimer;
+        
+        // Real-time backup system
+        private readonly HashSet<string> _pendingBackupFiles = new HashSet<string>();
+        private readonly object _pendingBackupLock = new object();
+        private Timer _backupCommitTimer;
+        private readonly TimeSpan _backupWindow = TimeSpan.FromSeconds(5); // 5-second batching window
 
         #endregion
 
@@ -139,6 +145,7 @@ namespace TaktisLiteDLP
             _backupManager.CommitCreated += OnCommitCreated;
             
             InitializeWatcher();
+            InitializeBackupTimer();
         }
 
         #endregion
@@ -169,12 +176,29 @@ namespace TaktisLiteDLP
                 _vaultWatcher.Deleted += OnVaultFileDeleted;
                 _vaultWatcher.Renamed += OnVaultFileRenamed;
                 _vaultWatcher.Created += OnVaultFileCreated;
+                _vaultWatcher.Changed += OnVaultFileChanged; // Add file change detection for backup
 
                 _logger?.LogEvent("Unified file system operation detector initialized", "FileSystemOperationDetector");
             }
             catch (Exception ex)
             {
                 _logger?.LogEvent($"Error initializing file system watcher: {ex.Message}", "FileSystemOperationDetector", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Initialize backup commit timer for real-time backup commits
+        /// </summary>
+        private void InitializeBackupTimer()
+        {
+            try
+            {
+                _backupCommitTimer = new Timer(OnBackupCommitTimer, null, Timeout.Infinite, Timeout.Infinite);
+                _logger?.LogEvent("Backup commit timer initialized", "FileSystemOperationDetector");
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error initializing backup timer: {ex.Message}", "FileSystemOperationDetector", LogLevel.Error);
             }
         }
 
@@ -305,6 +329,10 @@ namespace TaktisLiteDLP
                         _periodicCommitTimer?.Change(Timeout.Infinite, Timeout.Infinite);
                         _periodicCommitTimer?.Dispose();
                         _periodicCommitTimer = null;
+                        
+                        _backupCommitTimer?.Change(Timeout.Infinite, Timeout.Infinite);
+                        _backupCommitTimer?.Dispose();
+                        _backupCommitTimer = null;
 
                         _isMonitoring = false;
                     }
@@ -410,6 +438,9 @@ namespace TaktisLiteDLP
                     if (File.Exists(e.FullPath))
                     {
                         _vaultFiles.TryAdd(e.FullPath, new FileInfo(e.FullPath));
+                        
+                        // Trigger backup for renamed files
+                        TriggerBackupForFile(e.FullPath, "Renamed");
                     }
                 }
             }
@@ -427,11 +458,34 @@ namespace TaktisLiteDLP
                 {
                     _vaultFiles.TryAdd(e.FullPath, new FileInfo(e.FullPath));
                     _logger?.LogEvent($"Vault file created: {e.FullPath}", "FileSystemOperationDetector");
+                    
+                    // Trigger backup for newly created files
+                    TriggerBackupForFile(e.FullPath, "Created");
                 }
             }
             catch (Exception ex)
             {
                 _logger?.LogEvent($"Error handling vault file creation: {ex.Message}", "FileSystemOperationDetector", LogLevel.Error);
+            }
+        }
+        
+        private void OnVaultFileChanged(object sender, FileSystemEventArgs e)
+        {
+            try
+            {
+                if (File.Exists(e.FullPath))
+                {
+                    // Update vault files tracking
+                    _vaultFiles.AddOrUpdate(e.FullPath, new FileInfo(e.FullPath), (key, oldValue) => new FileInfo(e.FullPath));
+                    _logger?.LogEvent($"Vault file changed: {e.FullPath}", "FileSystemOperationDetector");
+                    
+                    // Trigger backup for modified files
+                    TriggerBackupForFile(e.FullPath, "Changed");
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error handling vault file change: {ex.Message}", "FileSystemOperationDetector", LogLevel.Error);
             }
         }
 
@@ -1085,6 +1139,95 @@ namespace TaktisLiteDLP
             {
                 _logger?.LogEvent($"Error creating periodic commit: {ex.Message}", "FileSystemOperationDetector", LogLevel.Error);
             }
+        }
+        
+        /// <summary>
+        /// Trigger backup for a specific file event
+        /// </summary>
+        private void TriggerBackupForFile(string filePath, string eventType)
+        {
+            try
+            {
+                // Skip temporary files and system files
+                var fileName = Path.GetFileName(filePath);
+                if (IsTemporaryOrSystemFile(fileName))
+                    return;
+                
+                _logger?.LogEvent($"File {eventType.ToLower()} detected for backup: {fileName}", "FileSystemOperationDetector");
+                
+                lock (_pendingBackupLock)
+                {
+                    _pendingBackupFiles.Add(filePath);
+                }
+                
+                // Start or restart the backup timer
+                _backupCommitTimer?.Change((int)_backupWindow.TotalMilliseconds, Timeout.Infinite);
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error triggering backup for file {filePath}: {ex.Message}", "FileSystemOperationDetector", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Handle backup commit timer event
+        /// </summary>
+        private async void OnBackupCommitTimer(object state)
+        {
+            var pendingFiles = new List<string>();
+            
+            lock (_pendingBackupLock)
+            {
+                if (_pendingBackupFiles.Count > 0)
+                {
+                    pendingFiles.AddRange(_pendingBackupFiles);
+                    _pendingBackupFiles.Clear();
+                }
+            }
+            
+            if (pendingFiles.Count > 0)
+            {
+                try
+                {
+                    var fileNames = string.Join(", ", pendingFiles.Select(Path.GetFileName).Take(3));
+                    if (pendingFiles.Count > 3)
+                        fileNames += $" and {pendingFiles.Count - 3} more";
+                        
+                    var message = $"Auto-backup: {fileNames}";
+                    var commitId = await _backupManager.CreateCommitAsync(message);
+                    
+                    if (!string.IsNullOrEmpty(commitId))
+                    {
+                        _logger?.LogEvent($"Real-time backup commit created: {commitId} for {pendingFiles.Count} files", "FileSystemOperationDetector");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger?.LogEvent($"Error creating real-time backup commit: {ex.Message}", "FileSystemOperationDetector", LogLevel.Error);
+                }
+            }
+        }
+        
+        /// <summary>
+        /// Check if a file is a temporary or system file that should be ignored
+        /// </summary>
+        private static bool IsTemporaryOrSystemFile(string fileName)
+        {
+            if (string.IsNullOrEmpty(fileName))
+                return true;
+                
+            fileName = fileName.ToLowerInvariant();
+            
+            // Filter common temporary and system files
+            return fileName.StartsWith("~") ||
+                   fileName.StartsWith(".tmp") ||
+                   fileName.EndsWith(".tmp") ||
+                   fileName.EndsWith(".temp") ||
+                   fileName.StartsWith("thumbs.db") ||
+                   fileName.StartsWith("desktop.ini") ||
+                   fileName.Contains("~lock") ||
+                   fileName.EndsWith(".crdownload") || // Chrome downloads
+                   fileName.EndsWith(".part");         // Partial downloads
         }
 
         #endregion

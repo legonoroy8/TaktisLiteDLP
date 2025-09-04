@@ -539,14 +539,15 @@ namespace TaktisLiteDLP
         {
             try
             {
-                // Only process file creation events for backup triggers
-                if (e.EventType == "Created" && !string.IsNullOrEmpty(e.FilePath))
+                // Process file creation, modification, and rename events for backup triggers
+                if ((e.EventType == "Created" || e.EventType == "Changed" || e.EventType == "Renamed") && !string.IsNullOrEmpty(e.FilePath))
                 {
                     // Skip temporary files and system files
                     if (IsTemporaryOrSystemFile(e.FileName))
                         return;
                         
-                    _logger?.LogEvent($"New file detected for backup: {e.FileName}", "GitLikeBackupManager");
+                    // Log the specific event type for better debugging
+                    _logger?.LogEvent($"File {e.EventType.ToLower()} detected for backup: {e.FileName}", "GitLikeBackupManager");
                     
                     lock (_pendingFilesLock)
                     {
