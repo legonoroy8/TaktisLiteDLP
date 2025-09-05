@@ -12,6 +12,7 @@ using System.Windows.Automation;
 using System.Windows.Forms;
 using System.Windows.Interop;
 using TaktisLiteDLP;
+using TaktisLiteDLP.ComAdapters;
 
 namespace Taktis_Lite_DLP
 {
@@ -888,13 +889,20 @@ namespace Taktis_Lite_DLP
         {
             Unknown = 0,
             BrowserFlag = 1,
-            // PathFlag = 2,   // reserved for future E2 (path/handle based)
+            PathProtected = 2,
+            PathUnprotected = 3
         }
 
         private sealed class DecisionEvidence
         {
             public EvidenceType Type { get; init; } = EvidenceType.Unknown;
             public string Reason { get; init; } = "No destination evidence";
+
+            // For alert/debug:
+            public string Branch { get; init; } = "NONE";    // "E1" or "E2" or "NONE"
+            public string? ResolvedPath { get; init; }        // E2 path (if any)
+            public string? ProcessName { get; init; }         // e.g., "winword.exe"
+            public string? SourceLabel { get; init; }         // e.g., "Word COM"
         }
 
         // Final decision surface (what H outputs)
@@ -905,29 +913,117 @@ namespace Taktis_Lite_DLP
         }
 
         /// <summary>
-        /// E1: Build destination evidence from normalization result.
-        /// Currently only implements browser detection fast path.
+        /// Helper to check if a path is under the protected vault root.
+        /// Used by E2 COM adapter path validation.
         /// </summary>
-        /// <param name="normalization">Normalization result containing IsBrowser flag</param>
-        /// <returns>Evidence about paste destination</returns>
-        private DecisionEvidence BuildDestinationEvidence(NormalizationResult normalization)
+        /// <param name="anyPath">Path to check</param>
+        /// <returns>True if the path is under the protected vault root</returns>
+        private bool IsUnderProtectedRoot(string anyPath)
         {
-            // E1: Browser detection fast path
-            if (normalization.IsBrowser)
+            try
             {
+                if (string.IsNullOrWhiteSpace(anyPath)) return false;
+                if (string.IsNullOrWhiteSpace(_vaultPath)) return false;
+
+                var p = Path.GetFullPath(anyPath).TrimEnd('\\');
+                var root = Path.GetFullPath(_vaultPath).TrimEnd('\\');
+
+                return p.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(p, root, StringComparison.OrdinalIgnoreCase);
+            }
+            catch { return false; }
+        }
+
+        /// <summary>
+        /// E1/E2: Build destination evidence from normalization result and context snapshot.
+        /// E1 implements browser detection fast path.
+        /// E2 implements COM adapter path discovery for known COM apps.
+        /// </summary>
+        /// <param name="n">Normalization result containing flags</param>
+        /// <param name="d">Context snapshot containing process details</param>
+        /// <returns>Evidence about paste destination</returns>
+        private DecisionEvidence BuildDestinationEvidence(NormalizationResult n, ContextSnapshot d)
+        {
+            try
+            {
+                // E1: Browser fast path
+                if (n != null && n.IsBrowser)
+                {
+                    return new DecisionEvidence
+                    {
+                        Type = EvidenceType.BrowserFlag,
+                        Reason = "Destination process is a web browser",
+                        Branch = "E1",
+                        ProcessName = d?.ProcessName
+                    };
+                }
+
+                // E2: COM path discovery for known COM apps
+                if (n != null && n.IsKnownComApp && !string.IsNullOrWhiteSpace(d?.ExePath))
+                {
+                    var processPathLower = d.ExePath.ToLowerInvariant();
+                    var procName = System.IO.Path.GetFileName(processPathLower);
+
+                    if (ComAdapterRegistry.TryResolveWithTimeoutSTA(d.Pid, processPathLower, 120,
+                            out var fullPath, out var src))
+                    {
+                        bool isFsPath = System.IO.Path.IsPathRooted(fullPath) && fullPath.Contains(':');
+                        if (isFsPath)
+                        {
+                            bool protectedRoot = IsUnderProtectedRoot(fullPath);
+                            return new DecisionEvidence
+                            {
+                                Type = protectedRoot ? EvidenceType.PathProtected : EvidenceType.PathUnprotected,
+                                Reason = protectedRoot
+                                    ? $"COM ({src}) resolved protected path"
+                                    : $"COM ({src}) resolved UNPROTECTED path",
+                                Branch = "E2",
+                                ResolvedPath = fullPath,
+                                ProcessName = procName,
+                                SourceLabel = src
+                            };
+                        }
+
+                        return new DecisionEvidence
+                        {
+                            Type = EvidenceType.Unknown,
+                            Reason = $"COM ({src}) returned non-filesystem path",
+                            Branch = "E2",
+                            ResolvedPath = fullPath,
+                            ProcessName = procName,
+                            SourceLabel = src
+                        };
+                    }
+
+                    return new DecisionEvidence
+                    {
+                        Type = EvidenceType.Unknown,
+                        Reason = "COM adapter: no active document path (timeout/unsaved)",
+                        Branch = "E2",
+                        ProcessName = procName
+                    };
+                }
+
+                // Default: nothing conclusive
                 return new DecisionEvidence
                 {
-                    Type = EvidenceType.BrowserFlag,
-                    Reason = "Browser detected from normalization"
+                    Type = EvidenceType.Unknown,
+                    Reason = "No decisive destination evidence",
+                    Branch = "NONE",
+                    ProcessName = d?.ProcessName
                 };
             }
-
-            // No evidence found
-            return new DecisionEvidence
+            catch (Exception ex)
             {
-                Type = EvidenceType.Unknown,
-                Reason = "Not a browser or other evidence type"
-            };
+                _logger?.LogEvent($"[DE] Error building destination evidence: {ex.Message}", "ClipboardWatcher", LogLevel.Warning);
+                return new DecisionEvidence
+                {
+                    Type = EvidenceType.Unknown,
+                    Reason = "Error while building destination evidence",
+                    Branch = "NONE",
+                    ProcessName = d?.ProcessName
+                };
+            }
         }
 
         /// <summary>
@@ -1047,8 +1143,8 @@ namespace Taktis_Lite_DLP
         {
             try
             {
-                // E1: Build destination evidence from normalization result
-                var evidence = BuildDestinationEvidence(n);
+                // E1/E2: Build destination evidence from normalization result and context snapshot
+                var evidence = BuildDestinationEvidence(n, d);
                 
                 // FG: Get filename-based decision as fallback
                 var (fgDecision, fgReason, fgDebugInfo) = EvaluateFGDecision(d, n);
