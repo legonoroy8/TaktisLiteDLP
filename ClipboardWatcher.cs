@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -7,12 +8,14 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Timers;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Forms;
 using System.Windows.Interop;
 using TaktisLiteDLP;
 using TaktisLiteDLP.ComAdapters;
+using TaktisLiteDLP.Uia;
 
 namespace Taktis_Lite_DLP
 {
@@ -46,6 +49,56 @@ namespace Taktis_Lite_DLP
         private const int VK_RMENU = 0xA5; // Right Alt
         private const int VK_V = 0x56;
         private const int VK_INSERT = 0x2D;
+        private const int VK_RETURN = 0x0D;
+        
+        // MSAA/WinEvent constants for paste detection fallback
+        [DllImport("user32.dll")]
+        private static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr hmodWinEventProc, 
+            WinEventDelegate lpfnWinEventProc, uint idProcess, uint idThread, uint dwFlags);
+            
+        [DllImport("user32.dll")]
+        private static extern bool UnhookWinEvent(IntPtr hWinEventHook);
+        
+        // MSAA/oleacc.dll P/Invoke for accessibility fallback
+        // P/Invoke: use 'out object' for VARIANT child
+        [DllImport("oleacc.dll")]
+        private static extern int AccessibleObjectFromEvent(
+            IntPtr hwnd, int idObject, int idChild,
+            [MarshalAs(UnmanagedType.Interface)] out IAccessible ppacc,
+            [MarshalAs(UnmanagedType.Struct)] out object pvarChild);
+        
+        private const uint EVENT_OBJECT_INVOKED = 0x8013;
+        private const uint EVENT_OBJECT_SELECTION = 0x8006;
+        private const uint EVENT_SYSTEM_MENUPOPUPSTART = 0x0006;
+        private const uint EVENT_SYSTEM_MENUPOPUPEND = 0x0007;
+        private const uint WINEVENT_OUTOFCONTEXT = 0x0000;
+        private const uint WINEVENT_SKIPOWNPROCESS = 0x0002;
+        private const uint WINEVENT_SKIPOWNTHREAD = 0x0001;
+        
+        // MSAA role constants
+        private const int ROLE_SYSTEM_MENUITEM = 0x0C; // 12
+        private const int ROLE_SYSTEM_SEPARATOR = 0x15; // 21
+        private const int CHILDID_SELF = 0; // self object
+        
+        // Combined hook flags for better filtering
+        private const uint HOOK_FLAGS = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNTHREAD | WINEVENT_SKIPOWNPROCESS;
+        
+        private delegate void WinEventDelegate(IntPtr hWinEventHook, uint eventType, IntPtr hwnd, 
+            int idObject, int idChild, uint dwEventThread, uint dwmsEventTime);
+        
+        // Add DefaultAction (optional but useful)
+        [ComImport]
+        [Guid("618736e0-3c3d-11cf-810c-00aa00389b71")]
+        [InterfaceType(ComInterfaceType.InterfaceIsDual)]
+        private interface IAccessible
+        {
+            [DispId(-5000)] string get_accName([In, MarshalAs(UnmanagedType.Struct)] object varChild);
+            [DispId(-5003)] string get_accValue([In, MarshalAs(UnmanagedType.Struct)] object varChild);
+            [DispId(-5006)] string get_accKeyboardShortcut([In, MarshalAs(UnmanagedType.Struct)] object varChild);
+            [DispId(-5002)] object get_accRole([In, MarshalAs(UnmanagedType.Struct)] object varChild);
+            [DispId(-5001)] object get_accState([In, MarshalAs(UnmanagedType.Struct)] object varChild);
+            [DispId(-5018)] string get_accDefaultAction([In, MarshalAs(UnmanagedType.Struct)] object varChild);
+        }
         
         // Windows API functions for clipboard monitoring
         [DllImport("user32.dll", SetLastError = true)]
@@ -81,9 +134,6 @@ namespace Taktis_Lite_DLP
         
         [DllImport("user32.dll")]
         private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
-        
-        [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
-        private static extern IntPtr GetModuleHandle(string lpModuleName);
         
         [DllImport("user32.dll")]
         private static extern short GetKeyState(int nVirtKey);
@@ -140,11 +190,33 @@ namespace Taktis_Lite_DLP
         private LowLevelKeyboardProc _keyboardProc;
         private bool _keyboardHookInstalled = false;
 
-        // UI Automation fields for paste button detection (Phase 1-B)
+        // UI Automation fields for paste button detection (Phase 1-B) - Enhanced
         private AutomationEventHandler _pasteInvokeHandler;
+        private AutomationEventHandler _pasteSelectionHandler;
+        private AutomationEventHandler _menuOpenHandler;
+        private AutomationEventHandler _menuCloseHandler;
+        private AutomationFocusChangedEventHandler _focusChangeHandler;
         private bool _uiaInvokeSubscribed;
+        private bool _uiaSelectionSubscribed;
+        private bool _uiaMenuSubscribed;
+        private bool _uiaFocusSubscribed;
         private DateTime _lastPasteInvoke = DateTime.MinValue;
         private readonly TimeSpan _invokeDebounce = TimeSpan.FromMilliseconds(300);
+        
+        // MSAA/WinEvent fields for fallback paste detection
+        private IntPtr _winEventHookInvoked = IntPtr.Zero;
+        private IntPtr _winEventHookSelection = IntPtr.Zero;
+        private IntPtr _winEventHookMenuStart = IntPtr.Zero;
+        private IntPtr _winEventHookMenuEnd = IntPtr.Zero;
+        private WinEventDelegate _winEventDelegate;
+        private bool _winEventHooksInstalled = false;
+        
+        
+        // "Focus -> Enter" assist for menus that don't raise Invoke
+        private volatile bool _menuOpen;
+        private AutomationElement? _armedPasteElement;
+        private DateTime _armedAt;
+        private readonly TimeSpan _armedWindow = TimeSpan.FromMilliseconds(1200);
         
         // Keyboard paste shortcut detection fields (Phase 1-A)
         private volatile bool _ctrlDown;
@@ -153,10 +225,37 @@ namespace Taktis_Lite_DLP
         private DateTime _lastPasteShortcutAlert = DateTime.MinValue;
         private readonly TimeSpan _pasteShortcutDebounce = TimeSpan.FromMilliseconds(300);
         
-        // Paste detection indicators (English, Indonesian, Chinese)
-        private readonly string[] _pasteNameIndicators = { "paste", "tempel", "粘贴", "貼上" };
-        private readonly string[] _pasteIdIndicators = { "paste", "editpaste", "cmdpaste", "pastebutton", "id_editpaste" };
-        private readonly string[] _pasteAcceleratorIndicators = { "ctrl+v", "shift+insert", "ctrl+shift+v" };
+        // MSAA debounce fields
+        private readonly TimeSpan _msaaDebounce = TimeSpan.FromMilliseconds(350);
+        private DateTime _lastMsaaFire = DateTime.MinValue;
+        
+        // Enhanced paste detection patterns with regex support and multilingual coverage
+        private static readonly System.Text.RegularExpressions.Regex[] _pasteNameRegexes = {
+            new System.Text.RegularExpressions.Regex(@"\bpaste\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase),
+            new System.Text.RegularExpressions.Regex(@"\btempel\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase), // Indonesian
+            new System.Text.RegularExpressions.Regex(@"\bcolar\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase), // Portuguese
+            new System.Text.RegularExpressions.Regex(@"\bpegar\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase), // Spanish
+            new System.Text.RegularExpressions.Regex(@"\bcoller\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase), // French
+            new System.Text.RegularExpressions.Regex(@"\beinfügen\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase), // German
+            new System.Text.RegularExpressions.Regex(@"\bincolla\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase), // Italian
+            new System.Text.RegularExpressions.Regex(@"\b(粘贴|貼上|ペースト)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase), // Chinese/Japanese
+            new System.Text.RegularExpressions.Regex(@"\bвставить\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase), // Russian
+            new System.Text.RegularExpressions.Regex(@"paste\s*special", System.Text.RegularExpressions.RegexOptions.IgnoreCase),
+            new System.Text.RegularExpressions.Regex(@"paste\s*format", System.Text.RegularExpressions.RegexOptions.IgnoreCase),
+            new System.Text.RegularExpressions.Regex(@"paste\s*values", System.Text.RegularExpressions.RegexOptions.IgnoreCase)
+        };
+        
+        private static readonly System.Text.RegularExpressions.Regex[] _pasteIdRegexes = {
+            new System.Text.RegularExpressions.Regex(@"(paste|edit_?paste|cmd_?paste|paste_?button|ribbon_?paste)", System.Text.RegularExpressions.RegexOptions.IgnoreCase),
+            new System.Text.RegularExpressions.Regex(@"id_?(edit|cmd)?_?paste", System.Text.RegularExpressions.RegexOptions.IgnoreCase),
+            new System.Text.RegularExpressions.Regex(@"(home|edit)_?paste", System.Text.RegularExpressions.RegexOptions.IgnoreCase)
+        };
+        
+        private static readonly System.Text.RegularExpressions.Regex[] _pasteAccelRegexes = {
+            new System.Text.RegularExpressions.Regex(@"ctrl\+v", System.Text.RegularExpressions.RegexOptions.IgnoreCase),
+            new System.Text.RegularExpressions.Regex(@"shift\+insert", System.Text.RegularExpressions.RegexOptions.IgnoreCase),
+            new System.Text.RegularExpressions.Regex(@"ctrl\+shift\+v", System.Text.RegularExpressions.RegexOptions.IgnoreCase)
+        };
 
         // Events
         public event EventHandler<ClipboardViolationEventArgs>? ClipboardViolationDetected;
@@ -370,63 +469,108 @@ namespace Taktis_Lite_DLP
         }
         #endregion
         
-        #region Paste Button Detection (Phase 1-B)
+        #region Enhanced Paste Button Detection (Phase 1-B)
         /// <summary>
-        /// Starts watching for Paste actions via UI Automation (menu or button invokes).
-        /// This implements Phase 1-B of the paste detection system.
+        /// Starts comprehensive paste detection with multiple UIA events and MSAA fallback.
+        /// This implements the enhanced Phase 1-B of the paste detection system.
         /// </summary>
         private void StartPasteButtonDetection()
         {
-            if (_uiaInvokeSubscribed) return;
-
-            var staThread = new Thread(() =>
+            try
             {
-                try
-                {
-                    _pasteInvokeHandler = OnUiaPasteInvoked;
-                    Automation.AddAutomationEventHandler(
-                        InvokePattern.InvokedEvent,
-                        AutomationElement.RootElement,
-                        TreeScope.Subtree,
-                        _pasteInvokeHandler);
-
-                    _uiaInvokeSubscribed = true;
-                    _logger?.LogEvent("Paste button detection (UI Automation) started successfully", "ClipboardWatcher");
-                }
-                catch (Exception ex)
-                {
-                    _logger?.LogEvent($"Error starting paste button detection: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
-                }
-            })
+                StartUiaEventHandlers();
+                StartWinEventHooks();
+                _logger?.LogEvent("Enhanced paste button detection started (UIA + MSAA)", "ClipboardWatcher");
+            }
+            catch (Exception ex)
             {
-                IsBackground = true
-            };
-            staThread.SetApartmentState(ApartmentState.STA);
-            staThread.Start();
-            staThread.Join();
+                _logger?.LogEvent($"Error starting enhanced paste button detection: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+            }
         }
         
         /// <summary>
-        /// Stops watching for Paste actions via UI Automation.
+        /// Stops all paste detection mechanisms.
         /// </summary>
         private void StopPasteButtonDetection()
         {
-            if (!_uiaInvokeSubscribed) return;
-
+            try
+            {
+                StopWinEventHooks();
+                StopUiaEventHandlers();
+                _logger?.LogEvent("Enhanced paste button detection stopped", "ClipboardWatcher");
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error stopping enhanced paste button detection: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Starts UI Automation event handlers for multiple paste-related events.
+        /// </summary>
+        private void StartUiaEventHandlers()
+        {
             var staThread = new Thread(() =>
             {
                 try
                 {
-                    Automation.RemoveAutomationEventHandler(
-                        InvokePattern.InvokedEvent,
-                        AutomationElement.RootElement,
-                        _pasteInvokeHandler);
-                    _uiaInvokeSubscribed = false;
-                    _logger?.LogEvent("Paste button detection (UI Automation) stopped", "ClipboardWatcher");
+                    // InvokePattern events (original)
+                    if (!_uiaInvokeSubscribed)
+                    {
+                        _pasteInvokeHandler = OnUiaPasteInvoked;
+                        Automation.AddAutomationEventHandler(
+                            InvokePattern.InvokedEvent,
+                            AutomationElement.RootElement,
+                            TreeScope.Subtree,
+                            _pasteInvokeHandler);
+                        _uiaInvokeSubscribed = true;
+                        _logger?.LogEvent("UIA InvokePattern event handler started", "ClipboardWatcher");
+                    }
+                    
+                    // SelectionItemPattern events (for menu items)
+                    if (!_uiaSelectionSubscribed)
+                    {
+                        _pasteSelectionHandler = OnUiaPasteSelection;
+                        Automation.AddAutomationEventHandler(
+                            SelectionItemPattern.ElementSelectedEvent,
+                            AutomationElement.RootElement,
+                            TreeScope.Subtree,
+                            _pasteSelectionHandler);
+                        _uiaSelectionSubscribed = true;
+                        _logger?.LogEvent("UIA SelectionItemPattern event handler started", "ClipboardWatcher");
+                    }
+                    
+                    // Menu events
+                    if (!_uiaMenuSubscribed)
+                    {
+                        _menuOpenHandler = OnMenuOpened;
+                        _menuCloseHandler = OnMenuClosed;
+                        Automation.AddAutomationEventHandler(
+                            AutomationElement.MenuOpenedEvent,
+                            AutomationElement.RootElement,
+                            TreeScope.Subtree,
+                            _menuOpenHandler);
+                        Automation.AddAutomationEventHandler(
+                            AutomationElement.MenuClosedEvent,
+                            AutomationElement.RootElement,
+                            TreeScope.Subtree,
+                            _menuCloseHandler);
+                        _uiaMenuSubscribed = true;
+                        _logger?.LogEvent("UIA Menu event handlers started", "ClipboardWatcher");
+                    }
+                    
+                    // Focus change events
+                    if (!_uiaFocusSubscribed)
+                    {
+                        _focusChangeHandler = OnAutomationFocusChanged;
+                        Automation.AddAutomationFocusChangedEventHandler(_focusChangeHandler);
+                        _uiaFocusSubscribed = true;
+                        _logger?.LogEvent("UIA FocusChanged event handler started", "ClipboardWatcher");
+                    }
                 }
                 catch (Exception ex)
                 {
-                    _logger?.LogEvent($"Error stopping paste button detection: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+                    _logger?.LogEvent($"Error starting UIA event handlers: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
                 }
             })
             {
@@ -438,70 +582,472 @@ namespace Taktis_Lite_DLP
         }
         
         /// <summary>
-        /// Handles UI Automation paste invoke events (Phase 1-B).
-        /// Shows alert when paste buttons are detected.
+        /// Stops UI Automation event handlers.
         /// </summary>
-        /// <param name="sender">Automation element that triggered the event</param>
-        /// <param name="e">Event arguments</param>
-        private void OnUiaPasteInvoked(object sender, AutomationEventArgs e)
+        private void StopUiaEventHandlers()
         {
-            var now = DateTime.Now;
-            if (now - _lastPasteInvoke < _invokeDebounce) return;
-            _lastPasteInvoke = now;
-
+            var staThread = new Thread(() =>
+            {
+                try
+                {
+                    if (_uiaInvokeSubscribed)
+                    {
+                        Automation.RemoveAutomationEventHandler(
+                            InvokePattern.InvokedEvent,
+                            AutomationElement.RootElement,
+                            _pasteInvokeHandler);
+                        _uiaInvokeSubscribed = false;
+                    }
+                    
+                    if (_uiaSelectionSubscribed)
+                    {
+                        Automation.RemoveAutomationEventHandler(
+                            SelectionItemPattern.ElementSelectedEvent,
+                            AutomationElement.RootElement,
+                            _pasteSelectionHandler);
+                        _uiaSelectionSubscribed = false;
+                    }
+                    
+                    if (_uiaMenuSubscribed)
+                    {
+                        Automation.RemoveAutomationEventHandler(
+                            AutomationElement.MenuOpenedEvent,
+                            AutomationElement.RootElement,
+                            _menuOpenHandler);
+                        Automation.RemoveAutomationEventHandler(
+                            AutomationElement.MenuClosedEvent,
+                            AutomationElement.RootElement,
+                            _menuCloseHandler);
+                        _uiaMenuSubscribed = false;
+                    }
+                    
+                    if (_uiaFocusSubscribed)
+                    {
+                        Automation.RemoveAutomationFocusChangedEventHandler(_focusChangeHandler);
+                        _uiaFocusSubscribed = false;
+                    }
+                    
+                    _logger?.LogEvent("UIA event handlers stopped", "ClipboardWatcher");
+                }
+                catch (Exception ex)
+                {
+                    _logger?.LogEvent($"Error stopping UIA event handlers: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+                }
+            })
+            {
+                IsBackground = true
+            };
+            staThread.SetApartmentState(ApartmentState.STA);
+            staThread.Start();
+            staThread.Join();
+        }
+        
+        /// <summary>
+        /// Starts WinEvent hooks for MSAA fallback paste detection.
+        /// </summary>
+        private void StartWinEventHooks()
+        {
+            if (_winEventHooksInstalled) return;
+            
             try
             {
+                _winEventDelegate = WinEventProc;
+                
+                // Hook OBJECT_INVOKED events with improved flags
+                _winEventHookInvoked = SetWinEventHook(
+                    EVENT_OBJECT_INVOKED, EVENT_OBJECT_INVOKED,
+                    IntPtr.Zero, _winEventDelegate,
+                    0, 0, HOOK_FLAGS);
+                
+                // Hook OBJECT_SELECTION events with improved flags
+                _winEventHookSelection = SetWinEventHook(
+                    EVENT_OBJECT_SELECTION, EVENT_OBJECT_SELECTION,
+                    IntPtr.Zero, _winEventDelegate,
+                    0, 0, HOOK_FLAGS);
+                
+                // Hook menu popup events with improved flags
+                _winEventHookMenuStart = SetWinEventHook(
+                    EVENT_SYSTEM_MENUPOPUPSTART, EVENT_SYSTEM_MENUPOPUPSTART,
+                    IntPtr.Zero, _winEventDelegate,
+                    0, 0, HOOK_FLAGS);
+                
+                _winEventHookMenuEnd = SetWinEventHook(
+                    EVENT_SYSTEM_MENUPOPUPEND, EVENT_SYSTEM_MENUPOPUPEND,
+                    IntPtr.Zero, _winEventDelegate,
+                    0, 0, HOOK_FLAGS);
+                
+                _winEventHooksInstalled = (_winEventHookInvoked != IntPtr.Zero && 
+                                         _winEventHookSelection != IntPtr.Zero &&
+                                         _winEventHookMenuStart != IntPtr.Zero &&
+                                         _winEventHookMenuEnd != IntPtr.Zero);
+                
+                if (_winEventHooksInstalled)
+                {
+                    _logger?.LogEvent("WinEvent hooks for MSAA paste detection started", "ClipboardWatcher");
+                }
+                else
+                {
+                    _logger?.LogEvent("Failed to install one or more WinEvent hooks", "ClipboardWatcher", LogLevel.Warning);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error starting WinEvent hooks: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Stops WinEvent hooks.
+        /// </summary>
+        private void StopWinEventHooks()
+        {
+            if (!_winEventHooksInstalled) return;
+            
+            try
+            {
+                if (_winEventHookInvoked != IntPtr.Zero)
+                {
+                    UnhookWinEvent(_winEventHookInvoked);
+                    _winEventHookInvoked = IntPtr.Zero;
+                }
+                
+                if (_winEventHookSelection != IntPtr.Zero)
+                {
+                    UnhookWinEvent(_winEventHookSelection);
+                    _winEventHookSelection = IntPtr.Zero;
+                }
+                
+                if (_winEventHookMenuStart != IntPtr.Zero)
+                {
+                    UnhookWinEvent(_winEventHookMenuStart);
+                    _winEventHookMenuStart = IntPtr.Zero;
+                }
+                
+                if (_winEventHookMenuEnd != IntPtr.Zero)
+                {
+                    UnhookWinEvent(_winEventHookMenuEnd);
+                    _winEventHookMenuEnd = IntPtr.Zero;
+                }
+                
+                _winEventHooksInstalled = false;
+                _logger?.LogEvent("WinEvent hooks stopped", "ClipboardWatcher");
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error stopping WinEvent hooks: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Enhanced helper to check if element matches paste patterns using regex.
+        /// </summary>
+        private bool MatchesPastePattern(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return false;
+            
+            return _pasteNameRegexes.Any(regex => regex.IsMatch(text)) ||
+                   _pasteIdRegexes.Any(regex => regex.IsMatch(text)) ||
+                   _pasteAccelRegexes.Any(regex => regex.IsMatch(text));
+        }
+        
+        /// <summary>
+        /// Gets element properties safely for logging.
+        /// </summary>
+        private string GetElementInfo(AutomationElement element)
+        {
+            try
+            {
+                if (element == null) return "<null>";
+                
+                var name = element.Current.Name ?? "";
+                var id = element.Current.AutomationId ?? "";
+                var type = element.Current.ControlType?.ProgrammaticName ?? "Unknown";
+                var framework = element.Current.FrameworkId ?? "";
+                
+                return $"Name='{name}', ID='{id}', Type={type}, Framework={framework}";
+            }
+            catch (Exception ex)
+            {
+                return $"<error: {ex.Message}>";
+            }
+        }
+        
+        /// <summary>
+        /// Handles UI Automation paste invoke events (enhanced version).
+        /// </summary>
+        private void OnUiaPasteInvoked(object sender, AutomationEventArgs e)
+        {
+            try
+            {
+                var now = DateTime.Now;
+                if (now - _lastPasteInvoke < _invokeDebounce) return;
+                _lastPasteInvoke = now;
+
                 if (sender is not AutomationElement element) return;
 
                 var ct = element.Current.ControlType;
-                if (ct != ControlType.MenuItem && ct != ControlType.Button) return;
+                string name = element.Current.Name?.ToLowerInvariant() ?? "";
+                string id = element.Current.AutomationId?.ToLowerInvariant() ?? "";
+                string help = element.Current.HelpText?.ToLowerInvariant() ?? "";
+                string accel = element.Current.AcceleratorKey?.ToLowerInvariant() ?? "";
+                string accessKey = element.Current.AccessKey?.ToLowerInvariant() ?? "";
+
+                // Enhanced pattern matching
+                bool isPaste = MatchesPastePattern(name) || MatchesPastePattern(id) || 
+                              MatchesPastePattern(help) || MatchesPastePattern(accel) || MatchesPastePattern(accessKey);
+
+                _logger?.LogEvent($"[UIA-Invoke] Element examined: {GetElementInfo(element)}, IsPaste={isPaste}", "ClipboardWatcher");
+
+                if (isPaste)
+                {
+                    HandlePasteDetected("UIA Invoke", element, ct.ProgrammaticName ?? "Unknown", name, id, accel);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error in UIA paste invoke handler: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Handles UI Automation selection events for menu items.
+        /// </summary>
+        private void OnUiaPasteSelection(object sender, AutomationEventArgs e)
+        {
+            try
+            {
+                var now = DateTime.Now;
+                if (now - _lastPasteInvoke < _invokeDebounce) return;
+                _lastPasteInvoke = now;
+
+                if (sender is not AutomationElement element) return;
+
+                var ct = element.Current.ControlType;
+                bool menuish = (ct == ControlType.MenuItem || ct == ControlType.Custom || ct == ControlType.ListItem);
+                if (!menuish) return; // Only process menu-like items for selection events
 
                 string name = element.Current.Name?.ToLowerInvariant() ?? "";
                 string id = element.Current.AutomationId?.ToLowerInvariant() ?? "";
                 string help = element.Current.HelpText?.ToLowerInvariant() ?? "";
                 string accel = element.Current.AcceleratorKey?.ToLowerInvariant() ?? "";
 
-                bool isPaste =
-                    _pasteNameIndicators.Any(ind => name.Contains(ind) || help.Contains(ind)) ||
-                    _pasteIdIndicators.Any(ind => id.Contains(ind)) ||
-                    _pasteAcceleratorIndicators.Any(ind => accel.Contains(ind));
+                bool isPaste = MatchesPastePattern(name) || MatchesPastePattern(id) || 
+                              MatchesPastePattern(help) || MatchesPastePattern(accel);
+
+                _logger?.LogEvent($"[UIA-Selection] Element examined: {GetElementInfo(element)}, IsPaste={isPaste}", "ClipboardWatcher");
 
                 if (isPaste)
                 {
-                    _logger?.LogEvent($"[Phase 1-B] Paste button detected: Name='{name}', ID='{id}', Type={ct.ProgrammaticName}", "ClipboardWatcher");
-                    
-                    // Show alert as requested
-                    ShowAlert("Paste button is pressed");
-                    
-                    // Trigger event for potential Phase 2 processing
-                    PasteDetected?.Invoke(this, new PasteDetectedEventArgs
+                    HandlePasteDetected("UIA Selection", element, ct.ProgrammaticName, name, id, accel);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error in UIA paste selection handler: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Handles menu opened events to trigger menu scanning.
+        /// </summary>
+        private void OnMenuOpened(object sender, AutomationEventArgs e)
+        {
+            try
+            {
+                _menuOpen = true;                       // PATCH: remember menu state
+                _armedPasteElement = null;              // reset
+                if (sender is AutomationElement menu)
+                {
+                    _logger?.LogEvent($"[UIA-MenuOpen] {GetElementInfo(menu)}", "ClipboardWatcher");
+                    // optional: remove the Task.Run() scan call entirely (see Section 3)
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error in menu opened handler: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Handles menu closed events.
+        /// </summary>
+        private void OnMenuClosed(object sender, AutomationEventArgs e)
+        {
+            try
+            {
+                _menuOpen = false;                      // PATCH
+                _armedPasteElement = null;              // PATCH
+                if (sender is AutomationElement menu)
+                    _logger?.LogEvent($"[UIA-MenuClose] {GetElementInfo(menu)}", "ClipboardWatcher");
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error in menu closed handler: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Handles automation focus changed events.
+        /// </summary>
+        private void OnAutomationFocusChanged(object sender, AutomationFocusChangedEventArgs e)
+        {
+            try
+            {
+                if (!_menuOpen) return;                 // PATCH: only care while a menu is open
+                if (sender is AutomationElement element)
+                {
+                    var ct = element.Current.ControlType;
+                    // Be flexible: some frameworks use Custom/ListItem for menu rows
+                    bool menuish = (ct == ControlType.MenuItem || ct == ControlType.Custom || ct == ControlType.ListItem);
+                    if (!menuish) return;
+
+                    string name = element.Current.Name?.ToLowerInvariant() ?? "";
+                    string accel = element.Current.AcceleratorKey?.ToLowerInvariant() ?? "";
+                    if (MatchesPastePattern(name) || MatchesPastePattern(accel))
                     {
-                        Timestamp = DateTime.Now,
-                        ControlType = ct.ProgrammaticName,
-                        ControlName = name,
-                        ControlId = id,
-                        Accelerator = accel
-                    });
-                    
-                    // AFTER showing "Paste button is pressed" alert
-                    try
-                    {
-                        // D — capture and announce foreground context
-                        var snapshot = CaptureContextSnapshot();
-                        // N — compute normalization from context snapshot
-                        var normalization = ComputeNormalization(snapshot);
-                        // H/E1 — coordinated decision with destination evidence + filename fallback
-                        _ = Task.Run(() => RunHEAsync(snapshot, normalization));
-                    }
-                    catch (Exception ctxEx)
-                    {
-                        _logger?.LogEvent($"[D] Error after UIA paste alert: {ctxEx.Message}", "ClipboardWatcher", LogLevel.Warning);
+                        _armedPasteElement = element;   // PATCH: arm it
+                        _armedAt = DateTime.UtcNow;
+                        _logger?.LogEvent($"[UIA-Focus] Armed Paste candidate: {GetElementInfo(element)}", "ClipboardWatcher");
                     }
                 }
             }
             catch (Exception ex)
             {
-                _logger?.LogEvent($"Error in paste button detection handler: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+                _logger?.LogEvent($"Error in focus changed handler: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// WinEvent callback for MSAA paste detection fallback.
+        /// </summary>
+        private void WinEventProc(IntPtr hWinEventHook, uint eventType, IntPtr hwnd,
+            int idObject, int idChild, uint dwEventThread, uint dwmsEventTime)
+        {
+            try
+            {
+                if (hwnd == IntPtr.Zero) return;
+
+                var now = DateTime.UtcNow;
+                if (now - _lastMsaaFire < _msaaDebounce) return;
+
+                if (!TryGetMsaaInfo(hwnd, idObject, idChild, out var name, out var role, out var shortcut, out var defAct))
+                    return;
+
+                if (role == ROLE_SYSTEM_SEPARATOR) return;
+
+                bool looksMenuish = (role == ROLE_SYSTEM_MENUITEM || role == 0);
+                bool isPaste = looksMenuish &&
+                               (MatchesPastePattern(name) ||
+                                MatchesPastePattern(shortcut) ||
+                                MatchesPastePattern(defAct));
+
+                _logger?.LogEvent($"[MSAA] evt=0x{eventType:X}, role={role}, name='{name}', shortcut='{shortcut}', defaultAction='{defAct}', paste={isPaste}",
+                                  "ClipboardWatcher");
+
+                if (isPaste)
+                {
+                    _lastMsaaFire = now;
+                    HandlePasteDetected("MSAA WinEvent", null, $"Event_0x{eventType:X}",
+                        (name ?? "").ToLowerInvariant(), "", (shortcut ?? "").ToLowerInvariant());
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error in WinEvent callback: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Gets MSAA accessible information for an object using AccessibleObjectFromEvent.
+        /// This implements the real MSAA accessibility fallback for paste detection.
+        /// Properly handles COM objects and child elements.
+        /// </summary>
+        private bool TryGetMsaaInfo(IntPtr hwnd, int idObject, int idChild,
+            out string name, out int role, out string shortcut, out string defaultAction)
+        {
+            name = shortcut = defaultAction = string.Empty;
+            role = 0;
+
+            IAccessible acc = null;
+            IAccessible childAcc = null;
+            try
+            {
+                object childVar;
+                if (AccessibleObjectFromEvent(hwnd, idObject, idChild, out acc, out childVar) < 0 || acc == null)
+                    return false;
+
+                object target = CHILDID_SELF;
+                if (childVar is int i)
+                {
+                    target = i;
+                }
+                else if (childVar is IAccessible cacc)
+                {
+                    childAcc = cacc;
+                    acc = childAcc;
+                    target = CHILDID_SELF;
+                }
+
+                try { name = acc.get_accName(target) ?? string.Empty; } catch { }
+                try
+                {
+                    var r = acc.get_accRole(target);
+                    if (r is int ri) role = ri; else if (r is uint ru) role = unchecked((int)ru);
+                }
+                catch { }
+                try { shortcut = acc.get_accKeyboardShortcut(target) ?? string.Empty; } catch { }
+                try { defaultAction = acc.get_accDefaultAction(target) ?? string.Empty; } catch { }
+
+                return !string.IsNullOrEmpty(name) || !string.IsNullOrEmpty(shortcut) || !string.IsNullOrEmpty(defaultAction);
+            }
+            finally
+            {
+                try { if (childAcc != null) Marshal.FinalReleaseComObject(childAcc); } catch { }
+                try { if (acc != null) Marshal.FinalReleaseComObject(acc); } catch { }
+            }
+        }
+        
+        /// <summary>
+        /// Common handler for detected paste operations from any detection method.
+        /// </summary>
+        private void HandlePasteDetected(string detectionMethod, AutomationElement? element, string controlType, 
+            string controlName, string controlId, string accelerator)
+        {
+            try
+            {
+                _logger?.LogEvent($"[{detectionMethod}] Paste detected: Type={controlType}, Name='{controlName}', ID='{controlId}'", "ClipboardWatcher");
+                
+                // Show alert as requested
+                ShowAlert($"Paste button is pressed (via {detectionMethod})");
+                
+                // Trigger event for potential Phase 2 processing
+                PasteDetected?.Invoke(this, new PasteDetectedEventArgs
+                {
+                    Timestamp = DateTime.Now,
+                    ControlType = controlType,
+                    ControlName = controlName,
+                    ControlId = controlId,
+                    Accelerator = accelerator
+                });
+                
+                // AFTER showing paste alert, run context analysis
+                try
+                {
+                    // D — capture and announce foreground context
+                    var snapshot = CaptureContextSnapshot();
+                    // N — compute normalization from context snapshot
+                    var normalization = ComputeNormalization(snapshot);
+                    // H/E1 — coordinated decision with destination evidence + filename fallback
+                    _ = Task.Run(() => RunHEAsync(snapshot, normalization));
+                }
+                catch (Exception ctxEx)
+                {
+                    _logger?.LogEvent($"[D] Error after {detectionMethod} paste alert: {ctxEx.Message}", "ClipboardWatcher", LogLevel.Warning);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error handling paste detection: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
             }
         }
         
@@ -899,10 +1445,13 @@ namespace Taktis_Lite_DLP
             public string Reason { get; init; } = "No destination evidence";
 
             // For alert/debug:
-            public string Branch { get; init; } = "NONE";    // "E1" or "E2" or "NONE"
-            public string? ResolvedPath { get; init; }        // E2 path (if any)
+            public string Branch { get; init; } = "NONE";    // "E1", "E2", "E3", or "NONE"
+            public string? ResolvedPath { get; init; }        // E2/E3 path (if any)
             public string? ProcessName { get; init; }         // e.g., "winword.exe"
-            public string? SourceLabel { get; init; }         // e.g., "Word COM"
+            public string? SourceLabel { get; init; }         // e.g., "Word COM", "UIA Value"
+
+            // NEW: when UIA only yields a filename, feed this to FG
+            public string? FallbackFilename { get; init; }
         }
 
         // Final decision surface (what H outputs)
@@ -935,9 +1484,71 @@ namespace Taktis_Lite_DLP
         }
 
         /// <summary>
-        /// E1/E2: Build destination evidence from normalization result and context snapshot.
+        /// Async wrapper for BuildDestinationEvidence with cancellation token support.
+        /// Used for parallel execution with timeout handling.
+        /// </summary>
+        /// <param name="n">Normalization result containing flags</param>
+        /// <param name="d">Context snapshot containing process details</param>
+        /// <param name="cancellationToken">Cancellation token for timeout handling</param>
+        /// <returns>Evidence about paste destination</returns>
+        private async Task<DecisionEvidence> BuildDestinationEvidenceAsync(NormalizationResult n, ContextSnapshot d, CancellationToken cancellationToken)
+        {
+            return await Task.Run(() =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return BuildDestinationEvidence(n, d);
+            }, cancellationToken);
+        }
+
+        /// <summary>
+        /// Async wrapper for FG decision evaluation with cancellation token support.
+        /// Used for parallel execution with timeout handling.
+        /// </summary>
+        /// <param name="d">Context snapshot</param>
+        /// <param name="n">Normalization result</param>
+        /// <param name="cancellationToken">Cancellation token for timeout handling</param>
+        /// <returns>FG decision tuple</returns>
+        private async Task<(FGDecision fgDecision, string fgReason, string fgDebugInfo)> BuildFGDecisionAsync(ContextSnapshot d, NormalizationResult n, CancellationToken cancellationToken)
+        {
+            return await Task.Run(() =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return EvaluateFGDecision(d, n, null); // Initial FG without DE fallback
+            }, cancellationToken);
+        }
+
+        /// <summary>
+        /// Creates timeout fallback evidence when DE task times out.
+        /// </summary>
+        /// <param name="d">Context snapshot for basic process info</param>
+        /// <param name="reason">Timeout reason</param>
+        /// <returns>Fallback evidence marked as Unknown</returns>
+        private DecisionEvidence CreateTimeoutEvidence(ContextSnapshot d, string reason)
+        {
+            return new DecisionEvidence
+            {
+                Type = EvidenceType.Unknown,
+                Reason = reason,
+                Branch = "TIMEOUT",
+                ProcessName = d?.ProcessName
+            };
+        }
+
+        /// <summary>
+        /// Creates timeout fallback FG decision when FG task times out.
+        /// </summary>
+        /// <param name="reason">Timeout reason</param>
+        /// <returns>Fallback FG decision tuple</returns>
+        private (FGDecision decision, string reason, string debugInfo) CreateTimeoutFGDecision(string reason)
+        {
+            return (FGDecision.FlagNoFilename, reason, "Timeout - no filename analysis completed");
+        }
+
+        /// <summary>
+        /// E1/E2/E3: Build destination evidence from normalization result and context snapshot.
         /// E1 implements browser detection fast path.
         /// E2 implements COM adapter path discovery for known COM apps.
+        /// E3 implements UIA generic path/filename scraping.
         /// </summary>
         /// <param name="n">Normalization result containing flags</param>
         /// <param name="d">Context snapshot containing process details</param>
@@ -1004,7 +1615,47 @@ namespace Taktis_Lite_DLP
                     };
                 }
 
-                // Default: nothing conclusive
+                // -------- E3: UIA generic path/filename scrape --------
+                // Always try UIA (works for simple editors / Notepad++ / some IDEs / viewers).
+                if (d != null && d.Hwnd != IntPtr.Zero)
+                {
+                    if (UiaPathScraper.TryScrapeWithTimeout(d.Hwnd, 120, out var uiaPath, out var uiaFilename, out var uiaSrc))
+                    {
+                        var procName = d.ProcessName;
+                        if (!string.IsNullOrWhiteSpace(uiaPath))
+                        {
+                            // treat like E2
+                            bool protectedRoot = IsUnderProtectedRoot(uiaPath);
+                            return new DecisionEvidence
+                            {
+                                Type = protectedRoot ? EvidenceType.PathProtected : EvidenceType.PathUnprotected,
+                                Reason = protectedRoot
+                                    ? $"UIA ({uiaSrc}) resolved protected path"
+                                    : $"UIA ({uiaSrc}) resolved UNPROTECTED path",
+                                Branch = "E3",
+                                ResolvedPath = uiaPath,
+                                ProcessName = procName,
+                                SourceLabel = uiaSrc
+                            };
+                        }
+
+                        if (!string.IsNullOrWhiteSpace(uiaFilename))
+                        {
+                            // publish filename for FG fallback
+                            return new DecisionEvidence
+                            {
+                                Type = EvidenceType.Unknown,
+                                Reason = $"UIA ({uiaSrc}) found filename only",
+                                Branch = "E3",
+                                ProcessName = procName,
+                                SourceLabel = uiaSrc,
+                                FallbackFilename = uiaFilename
+                            };
+                        }
+                    }
+                }
+
+                // -------- Default: nothing conclusive --------
                 return new DecisionEvidence
                 {
                     Type = EvidenceType.Unknown,
@@ -1028,7 +1679,7 @@ namespace Taktis_Lite_DLP
 
         /// <summary>
         /// H: Coordinate final decision based on evidence precedence and filename fallback.
-        /// Precedence: BrowserFlag -> FG decision
+        /// Precedence: BrowserFlag -> PathProtected/PathUnprotected -> FG decision
         /// </summary>
         /// <param name="evidence">Destination evidence</param>
         /// <param name="fgDecision">Fallback filename-based decision</param>
@@ -1041,6 +1692,14 @@ namespace Taktis_Lite_DLP
                 case EvidenceType.BrowserFlag:
                     _logger?.LogEvent($"H: Browser evidence overrides filename decision. Reason: {evidence.Reason}", "ClipboardWatcher");
                     return FinalDecision.Flag; // Always flag pastes to browsers
+                    
+                case EvidenceType.PathProtected:
+                    _logger?.LogEvent($"H: Path evidence shows protected location. Reason: {evidence.Reason}", "ClipboardWatcher");
+                    return FinalDecision.Allow; // Allow pastes to protected paths
+                    
+                case EvidenceType.PathUnprotected:
+                    _logger?.LogEvent($"H: Path evidence shows unprotected location. Reason: {evidence.Reason}", "ClipboardWatcher");
+                    return FinalDecision.Flag; // Flag pastes to unprotected paths
                     
                 case EvidenceType.Unknown:
                 default:
@@ -1059,9 +1718,15 @@ namespace Taktis_Lite_DLP
         /// FG evaluation helper - pure decision logic without side effects.
         /// Returns decision, reason, and debug info for reuse.
         /// </summary>
-        private (FGDecision decision, string reason, string debugInfo) EvaluateFGDecision(ContextSnapshot d, NormalizationResult n)
+        private (FGDecision decision, string reason, string debugInfo) EvaluateFGDecision(
+            ContextSnapshot d,
+            NormalizationResult n,
+            string? fallbackFilenameFromDE = null)
         {
-            var filename = ExtractFilenameFromNormalization(n);
+            // Prefer E3 fallback filename when present; otherwise use N.TitleFilename
+            string? filename = !string.IsNullOrWhiteSpace(fallbackFilenameFromDE)
+                ? fallbackFilenameFromDE
+                : ExtractFilenameFromNormalization(n);
             var (decision, reason) = DecideProtectionByFilename(filename, n);
             
             // Get debug information about the protected lists (same as RunFGAsync)
@@ -1102,68 +1767,78 @@ namespace Taktis_Lite_DLP
             return (FGDecision.FlagNotProtected, "No match in protected index");
         }
         
-        /// <summary>
-        /// Orchestrator — RunFGAsync (one combined alert for F/G)
-        /// Call this right after you compute D and N
-        /// </summary>
-        private async Task RunFGAsync(ContextSnapshot d, NormalizationResult n)
-        {
-            try
-            {
-                var (decision, reason, debugInfo) = EvaluateFGDecision(d, n);
-                
-                var resultText = decision switch
-                {
-                    FGDecision.AllowProtected => "ALLOW (protected)",
-                    FGDecision.FlagNotProtected => "FLAG (not protected)",
-                    FGDecision.FlagNoFilename => "FLAG (no filename)",
-                    _ => "FLAG"
-                };
-                
-                var msg =
-                    $"[F/G] {debugInfo}\n" +
-                    $"Decision={resultText}\n" +
-                    $"Reason={reason}";
-                
-                _logger?.LogEvent(msg.Replace('\n', ' '), "ClipboardWatcher");
-                ShowAlert(msg);
-            }
-            catch (Exception ex)
-            {
-                _logger?.LogEvent($"[F/G] Error running F/G: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
-                ShowAlert($"[F/G] Error: {ex.Message}");
-            }
-        }
         
         /// <summary>
-        /// H/E1 Orchestrator — RunHEAsync (combined destination evidence + filename decision)
-        /// Replaces RunFGAsync calls for coordinated decision making.
+        /// H/E* Orchestrator — RunHEAsync (combined destination evidence + filename decision)
+        /// Runs DE and FG in parallel with overall timeout budget (300ms).
+        /// Missing results are treated as UNKNOWN.
         /// </summary>
         private async Task RunHEAsync(ContextSnapshot d, NormalizationResult n)
         {
+            const int overallTimeoutMs = 300; // 250-400ms range, choosing 300ms
+            
             try
             {
-                // E1/E2: Build destination evidence from normalization result and context snapshot
-                var evidence = BuildDestinationEvidence(n, d);
+                using var cts = new CancellationTokenSource(overallTimeoutMs);
                 
-                // FG: Get filename-based decision as fallback
-                var (fgDecision, fgReason, fgDebugInfo) = EvaluateFGDecision(d, n);
+                // Run DE and FG in parallel
+                var deTask = Task.Run(() => BuildDestinationEvidenceAsync(n, d, cts.Token), cts.Token);
+                var fgTask = Task.Run(() => BuildFGDecisionAsync(d, n, cts.Token), cts.Token);
+                
+                // Wait for both tasks or timeout
+                DecisionEvidence evidence;
+                (FGDecision fgDecision, string fgReason, string fgDebugInfo) fgResult;
+                
+                try
+                {
+                    await Task.WhenAll(deTask, fgTask);
+                    evidence = deTask.Result;
+                    fgResult = fgTask.Result;
+                    
+                    _logger?.LogEvent($"[H] Parallel execution completed within {overallTimeoutMs}ms", "ClipboardWatcher");
+                }
+                catch (OperationCanceledException)
+                {
+                    // Timeout occurred - handle partial results
+                    _logger?.LogEvent($"[H] Timeout after {overallTimeoutMs}ms - using fallback results", "ClipboardWatcher", LogLevel.Warning);
+                    
+                    evidence = deTask.IsCompletedSuccessfully ? deTask.Result : CreateTimeoutEvidence(d, "DE timeout");
+                    fgResult = fgTask.IsCompletedSuccessfully ? fgTask.Result : CreateTimeoutFGDecision("FG timeout");
+                }
+                
+                // If FG didn't provide a fallback filename but DE did, update FG with DE's fallback
+                if (!fgResult.fgReason.Contains("fallback") &&
+                    !string.IsNullOrWhiteSpace(evidence.FallbackFilename))
+                {
+                    fgResult = EvaluateFGDecision(d, n, evidence.FallbackFilename);
+                }
                 
                 // H: Coordinate final decision
-                var finalDecision = CoordinateFinalDecision(evidence, fgDecision);
+                var finalDecision = CoordinateFinalDecision(evidence, fgResult.fgDecision);
                 
-                // Format results for single alert/log
                 var finalResultText = finalDecision switch
                 {
                     FinalDecision.Allow => "ALLOW",
-                    FinalDecision.Flag => "FLAG",
-                    _ => "FLAG" // default safe
+                    FinalDecision.Flag  => "FLAG",
+                    _ => "FLAG"
                 };
                 
+                // Include timing and parallel execution info
+                var timingBit = cts.IsCancellationRequested ? " (TIMEOUT)" : " (PARALLEL)";
+                
+                // Include which branch produced evidence and any resolved path + process info.
+                var pathBit = string.IsNullOrWhiteSpace(evidence.ResolvedPath)
+                    ? ""
+                    : $"\nResolvedPath: {evidence.ResolvedPath} (Source={evidence.SourceLabel}, Proc={evidence.ProcessName})";
+
+                var fnBit = string.IsNullOrWhiteSpace(evidence.FallbackFilename)
+                    ? ""
+                    : $"\nFallbackFilename(E3): {evidence.FallbackFilename}";
+
                 var msg =
-                    $"[H/E1] {fgDebugInfo}\n" +
-                    $"Evidence: {evidence.Type} - {evidence.Reason}\n" +
-                    $"FG Fallback: {fgReason}\n" +
+                    $"[H/{evidence.Branch}{timingBit}] {fgResult.fgDebugInfo}\n" +
+                    $"Evidence: {evidence.Type} - {evidence.Reason}{pathBit}{fnBit}\n" +
+                    $"FG Fallback: {fgResult.fgReason}\n" +
                     $"Final Decision: {finalResultText}";
                 
                 _logger?.LogEvent(msg.Replace('\n', ' '), "ClipboardWatcher");
@@ -1171,8 +1846,8 @@ namespace Taktis_Lite_DLP
             }
             catch (Exception ex)
             {
-                _logger?.LogEvent($"[H/E1] Error running H/E1: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
-                ShowAlert($"[H/E1] Error: {ex.Message}");
+                _logger?.LogEvent($"[H/E*] Error running parallel H/E: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+                ShowAlert($"[H/E*] Parallel Error: {ex.Message}");
             }
         }
         #endregion
@@ -1759,6 +2434,33 @@ namespace Taktis_Lite_DLP
                         if (pasteCombo != null)
                         {
                             ShowPasteShortcutAlert(pasteCombo);
+                        }
+                        
+                        // Focus+Enter paste detection
+                        if (keyInfo.vkCode == VK_RETURN && _menuOpen && _armedPasteElement != null)
+                        {
+                            if (DateTime.UtcNow - _armedAt <= _armedWindow)
+                            {
+                                try
+                                {
+                                    string name = _armedPasteElement.Current.Name?.ToLowerInvariant() ?? "";
+                                    string accel = _armedPasteElement.Current.AcceleratorKey?.ToLowerInvariant() ?? "";
+                                    if (MatchesPastePattern(name) || MatchesPastePattern(accel))
+                                    {
+                                        HandlePasteDetected("UIA Focus+Enter",
+                                            _armedPasteElement,
+                                            _armedPasteElement.Current.ControlType?.ProgrammaticName ?? "Unknown",
+                                            name,
+                                            _armedPasteElement.Current.AutomationId ?? "",
+                                            accel);
+                                    }
+                                }
+                                catch { /* ignore transient element errors */ }
+                                finally
+                                {
+                                    _armedPasteElement = null; // consume the arm
+                                }
+                            }
                         }
                         
                         // Check if Print Screen key was pressed

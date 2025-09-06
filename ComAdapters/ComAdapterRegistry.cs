@@ -35,60 +35,71 @@ namespace TaktisLiteDLP.ComAdapters
             fullPath = "";
             source = "";
 
-            var done = new ManualResetEventSlim(false);
-            string resultPath = "";
-            string resultSource = "";
-            bool ok = false;
-
-            Thread t = new Thread(() =>
+            using (var cts = new CancellationTokenSource(timeoutMs))
             {
-                try
+                // Use local variables to capture results from the thread
+                var result = new { path = "", source = "", success = false };
+                
+                var staThread = new Thread(() =>
                 {
-                    foreach (var r in _adapters)
+                    try
                     {
-                        try
+                        foreach (var r in _adapters)
                         {
-                            if (!r.CanHandle(pid, processPathLower)) continue;
-                            if (r.TryGetActiveDocumentPath(out var path, out var src))
+                            // Check for cancellation periodically
+                            if (cts.Token.IsCancellationRequested)
+                                return;
+                                
+                            try
                             {
-                                if (!string.IsNullOrWhiteSpace(path))
+                                if (!r.CanHandle(pid, processPathLower)) continue;
+                                if (r.TryGetActiveDocumentPath(out var path, out var src))
                                 {
-                                    resultPath = path;
-                                    resultSource = src;
-                                    ok = true;
-                                    break;
+                                    if (!string.IsNullOrWhiteSpace(path))
+                                    {
+                                        result = new { path = path, source = src, success = true };
+                                        break;
+                                    }
                                 }
                             }
-                        }
-                        catch
-                        {
-                            // Adapter failed — keep trying others
+                            catch
+                            {
+                                // Adapter failed — keep trying others
+                            }
                         }
                     }
-                }
-                finally
+                    catch (OperationCanceledException)
+                    {
+                        // Expected when cancelled - do nothing
+                    }
+                })
                 {
-                    done.Set();
+                    IsBackground = true
+                };
+                
+                staThread.SetApartmentState(ApartmentState.STA);
+                staThread.Start();
+                
+                // Wait for completion or timeout
+                if (staThread.Join(timeoutMs))
+                {
+                    if (result.success)
+                    {
+                        fullPath = result.path;
+                        source = result.source;
+                        return true;
+                    }
                 }
-            });
-
-            t.IsBackground = true;
-            t.SetApartmentState(ApartmentState.STA);
-            t.Start();
-
-            if (!done.Wait(timeoutMs))
-            {
-                try { t.Abort(); } catch { /* ignore */ }
-                // timed out; ok remains false
+                else
+                {
+                    // Timeout occurred - signal cancellation
+                    cts.Cancel();
+                    // Give the thread a brief moment to clean up gracefully
+                    staThread.Join(100);
+                }
             }
 
-            if (ok)
-            {
-                fullPath = resultPath;
-                source = resultSource;
-            }
-
-            return ok;
+            return false;
         }
     }
 }
