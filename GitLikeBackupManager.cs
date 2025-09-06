@@ -760,6 +760,56 @@ namespace TaktisLiteDLP
         }
         
         /// <summary>
+        /// All protected directories under the vault, as relative paths (e.g. "Team\ProjA\Docs").
+        /// Includes every ancestor directory that contains a protected file.
+        /// </summary>
+        public IReadOnlyCollection<string> GetProtectedRelativeDirectories()
+        {
+            var dirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            lock (_protectedFilesLock)
+            {
+                foreach (var relFile in _protectedFiles)
+                {
+                    var dir = Path.GetDirectoryName(relFile);
+                    while (!string.IsNullOrEmpty(dir))
+                    {
+                        dirs.Add(dir);
+                        dir = Path.GetDirectoryName(dir);
+                    }
+                }
+            }
+
+            // Ensure the root (".") is not included; callers can add the vault leaf explicitly.
+            return dirs.ToList().AsReadOnly();
+        }
+
+        /// <summary>
+        /// Distinct leaf folder names for the vault and all protected subfolders.
+        /// Suitable for matching against Explorer's window title (which shows only the leaf).
+        /// </summary>
+        public IReadOnlyCollection<string> GetProtectedFolderLeafNames()
+        {
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            // Always include the vault root folder name
+            if (!string.IsNullOrEmpty(_vaultPath))
+            {
+                var vaultLeaf = Path.GetFileName(_vaultPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                if (!string.IsNullOrEmpty(vaultLeaf)) names.Add(vaultLeaf);
+            }
+
+            // Add leaf names of every protected directory
+            foreach (var dir in GetProtectedRelativeDirectories())
+            {
+                var leaf = dir.Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries).LastOrDefault();
+                if (!string.IsNullOrEmpty(leaf)) names.Add(leaf);
+            }
+
+            return names.ToList().AsReadOnly();
+        }
+        
+        /// <summary>
         /// Get backup status for a specific file
         /// </summary>
         /// <param name="filePath">Path to the file (absolute or relative to vault)</param>

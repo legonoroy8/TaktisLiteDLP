@@ -1176,6 +1176,7 @@ namespace TaktisLiteDLP
             {
                 // Create a dedicated logger for drag detector
                 var dragLogger = new Logger("drag_detector_debug.log");
+                
                 _dragDetector = new ProtectedFolderDragDetector(this, dragLogger);
                 _logger?.LogEvent($"Drag and drop detection started successfully. Log: {dragLogger.GetLogFilePath()}", "MainWindow");
             }

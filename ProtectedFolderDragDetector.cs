@@ -1,56 +1,67 @@
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
-using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
-using System.Threading.Tasks;
+using System.Windows;
 using System.Windows.Threading;
-using System.Linq;
-using UIA = System.Windows.Automation; // UIA used to capture item name at mousedown & selected tab label
+using UIA = System.Windows.Automation;
 
 namespace TaktisLiteDLP
 {
     /// <summary>
-    /// Drag prevention using selection-based source path:
-    /// - Reads Explorer selection/dragged item to determine source folder
-    /// - If folder is protected, cancels in-flight drag and blocks moves until mouse up
+    /// Intercepts Explorer drags that originate from the active tab whose label matches a protected folder.
+    /// Implements the "new Phase 1-4" approach only:
+    ///   1) Drag intent = LBUTTON down + move beyond system drag slop (no timers)
+    ///   2) Foreground must be Explorer (CabinetWClass + explorer.exe)
+    ///   3) Mouse-down must be on an item (UIA ListItem/DataItem) → real file drag; else lasso/empty
+    ///   4) Active tab label (from window title) must match protected folder leaf (string contains/word-ish)
+    /// If 2+3+4 are true → send ESC, optionally swallow further moves till button up, and raise Alert.
     /// </summary>
-    public class ProtectedFolderDragDetector : IDisposable
+    public sealed class ProtectedFolderDragDetector : IDisposable
     {
-        #region Win32 & constants (minimal)
+        #region Win32
 
-        private const int WH_MOUSE_LL    = 14;
+        private const int WH_MOUSE_LL = 14;
         private const int WM_LBUTTONDOWN = 0x0201;
         private const int WM_LBUTTONUP   = 0x0202;
         private const int WM_MOUSEMOVE   = 0x0200;
 
-        private const ushort VK_ESCAPE   = 0x1B;
-        private const uint INPUT_KEYBOARD = 1;
-        private const uint KEYEVENTF_KEYUP = 0x0002;
-
-        // Lower hold; we’ll also fast-trigger as soon as pointer moves beyond drag threshold
-        private const int HoldMillis = 220;
-
-        private const uint GA_ROOT = 2;
-
-        // System drag slop metrics
         private const int SM_CXDRAG = 68;
         private const int SM_CYDRAG = 69;
 
-        [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
-        [DllImport("user32.dll", SetLastError = true)] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
-        [DllImport("user32.dll", SetLastError = true)] private static extern IntPtr SetWindowsHookEx(int idHook, LowLevelMouseProc lpfn, IntPtr hMod, uint dwThreadId);
-        [DllImport("user32.dll", SetLastError = true)] private static extern bool UnhookWindowsHookEx(IntPtr hhk);
+        private const ushort VK_ESCAPE = 0x1B;
+        private const uint INPUT_KEYBOARD = 1;
+        private const uint KEYEVENTF_KEYUP = 0x0002;
+
+        [DllImport("user32.dll")] private static extern IntPtr SetWindowsHookEx(int idHook, LowLevelMouseProc lpfn, IntPtr hMod, uint dwThreadId);
+        [DllImport("user32.dll")] private static extern bool UnhookWindowsHookEx(IntPtr hhk);
         [DllImport("user32.dll")] private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+        [DllImport("user32.dll")] private static extern int GetSystemMetrics(int nIndex);
+        [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll", CharSet = CharSet.Auto, SetLastError = true)] private static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+        [DllImport("user32.dll", CharSet = CharSet.Auto, SetLastError = true)] private static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+        [DllImport("user32.dll", SetLastError = true)] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
         [DllImport("user32.dll")] private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
         [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)] private static extern IntPtr GetModuleHandle(string lpModuleName);
-        [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr hWnd, uint gaFlags);
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr hWnd, System.Text.StringBuilder lpClassName, int nMax);
-        [DllImport("user32.dll")] private static extern bool IsChild(IntPtr hWndParent, IntPtr hWnd);
+        [DllImport("user32.dll")] private static extern int GetDpiForWindow(IntPtr hwnd);
         [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(POINT pt);
-        [DllImport("user32.dll", SetLastError = true)] private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
-        [DllImport("user32.dll")] private static extern int GetSystemMetrics(int nIndex);
+        
+        // MSAA: AccessibleObjectFromPoint
+        [DllImport("oleacc.dll")]
+        private static extern int AccessibleObjectFromPoint(POINT pt,
+            [MarshalAs(UnmanagedType.Interface)] out IAccessible ppacc,
+            [MarshalAs(UnmanagedType.Struct)] out object pvarChild);
+
+        // Minimal IAccessible (we only need a few members)
+        [ComImport, Guid("618736E0-3C3D-11CF-810C-00AA00389B71"),
+         InterfaceType(ComInterfaceType.InterfaceIsDual)]
+        private interface IAccessible
+        {
+            [DispId(-5000)] string get_accName([In, MarshalAs(UnmanagedType.Struct)] object varChild);
+            [DispId(-5002)] object get_accRole([In, MarshalAs(UnmanagedType.Struct)] object varChild);
+            [DispId(-5018)] string get_accDefaultAction([In, MarshalAs(UnmanagedType.Struct)] object varChild);
+        }
 
         private delegate IntPtr LowLevelMouseProc(int nCode, IntPtr wParam, IntPtr lParam);
 
@@ -74,110 +85,130 @@ namespace TaktisLiteDLP
         [StructLayout(LayoutKind.Sequential)]
         private struct KEYBDINPUT
         {
-            public ushort wVk, wScan;
-            public uint dwFlags;
-            public uint time;
-            public IntPtr dwExtraInfo;
+            public ushort wVk, wScan; public uint dwFlags, time; public IntPtr dwExtraInfo;
         }
-
-        [StructLayout(LayoutKind.Sequential)]
-        private struct RECT
-        {
-            public int Left, Top, Right, Bottom;
-        }
-
-        private static bool PtInRect(RECT rect, POINT pt)
-            => pt.X >= rect.Left && pt.X < rect.Right && pt.Y >= rect.Top && pt.Y < rect.Bottom;
 
         #endregion
 
-        #region Fields (minimal)
+        #region Fields
 
-        private readonly MainWindow _mainWindow;
+        private readonly MainWindow _mainWindow;    // For compatibility with existing integration
         private readonly Logger _logger;
+        private readonly string _vaultRoot;         // e.g., "C:\\Vault\\Team"
+        private readonly string _vaultLeaf;         // e.g., "Team"
 
         private readonly LowLevelMouseProc _mouseProc;
         private IntPtr _hook = IntPtr.Zero;
-        private bool _isDisposed;
 
-        // Drag gesture state
-        private volatile bool _lButtonDown = false;
-        private volatile bool _blockMovesUntilUp = false;
-        private CancellationTokenSource _holdCts;
+        private volatile bool _lButtonDown;
+        private volatile bool _blockMovesUntilUp;
+        private POINT _downPt;
+        private volatile bool _clickedOnItem;   // set at mouse-down by UIA hit-test
+        private int _decisionOnce;              // 0 → not decided this press; 1 → decided
 
-        // Evaluate-once flag per press (0 = not started, 1 = started)
-        private int _decisionFlag = 0;
+        private readonly int _dragDx;
+        private readonly int _dragDy;
 
-        // Cached foreground/root + mouse point
-        private POINT _mouseDownPoint;
-        private IntPtr _mouseDownRootHwnd = IntPtr.Zero;
-        private IntPtr _childAtMouseDown  = IntPtr.Zero;   // control we pressed on
-        private string _uiItemNameAtDown  = null;          // file/folder label under cursor at mousedown
-
-        // Decision cache during this press
-        private string _dragSourcePathAtHold = null;
-        private volatile bool _dragSourceIsProtected = false;
-
-        // Auth grace window
-        private DateTime _lastAuthorizationTime = DateTime.MinValue;
-        private const int AuthorizationValiditySeconds = 20;
-
-        // Lightweight path cache to avoid COM churn
-        private IntPtr _lastHwndCached = IntPtr.Zero;
-        private string _lastPathCached = null;
-        private DateTime _lastPathWhen = DateTime.MinValue;
-        private const int PathCacheMs = 200;
-
-        // Cached system drag thresholds
-        private int _dragDx, _dragDy;
+        private bool _isDisposed = false;
 
         #endregion
 
-        #region Ctor / Hook
+        #region Public API (Maintaining Original Constructor Signature)
 
+        /// <summary>
+        /// Constructor maintaining compatibility with existing MainWindow integration.
+        /// Gets vault path from MainWindow's selected vault path.
+        /// </summary>
+        /// <param name="mainWindow">Main window instance for vault path and UI coordination</param>
+        /// <param name="logger">Logger instance for event logging</param>
         public ProtectedFolderDragDetector(MainWindow mainWindow, Logger logger)
         {
             _mainWindow = mainWindow ?? throw new ArgumentNullException(nameof(mainWindow));
             _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+
+            // Get vault path from MainWindow's selected vault (using proper method)
+            var vaultPath = _mainWindow.GetSelectedVaultPath();
+            
+            if (string.IsNullOrWhiteSpace(vaultPath))
+            {
+                // Default fallback - log warning but continue
+                _logger?.LogEvent("No vault path found in MainWindow - using default protection", 
+                    nameof(ProtectedFolderDragDetector), LogLevel.Warning);
+                _vaultRoot = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+                _vaultLeaf = "Documents";
+            }
+            else
+            {
+                _vaultRoot = System.IO.Path.GetFullPath(vaultPath).TrimEnd('\\');
+                _vaultLeaf = System.IO.Path.GetFileName(_vaultRoot);
+            }
+
             _mouseProc = MouseHookCallback;
 
-            // Cache system drag thresholds once
             _dragDx = Math.Max(4, GetSystemMetrics(SM_CXDRAG));
             _dragDy = Math.Max(4, GetSystemMetrics(SM_CYDRAG));
 
-            InitializeHook();
+            InstallHook();
+
+            _logger?.LogEvent($"ProtectedFolderDragDetector initialized for vault: {_vaultRoot} (leaf: {_vaultLeaf})", 
+                nameof(ProtectedFolderDragDetector));
         }
 
-        private void InitializeHook()
+        public void Dispose()
         {
-            try
-            {
-                using (var curProcess = Process.GetCurrentProcess())
-                using (var curModule = curProcess.MainModule)
+            if (_isDisposed) return;
+            
+            try { 
+                if (_hook != IntPtr.Zero) 
                 {
-                    var hMod = GetModuleHandle(curModule.ModuleName);
-                    _hook = SetWindowsHookEx(WH_MOUSE_LL, _mouseProc, hMod, 0);
+                    UnhookWindowsHookEx(_hook);
+                    _logger?.LogEvent("Drag detection hook uninstalled", nameof(ProtectedFolderDragDetector));
                 }
-
-                if (_hook == IntPtr.Zero)
-                    _logger.LogEvent("Failed to install mouse hook.", "ProtectedFolderDragDetector", LogLevel.Error);
-                else
-                    _logger.LogEvent("Drag detection hook installed.", "ProtectedFolderDragDetector", LogLevel.Info);
             }
-            catch (Exception ex)
+            catch (Exception ex) 
             {
-                _logger.LogEvent($"Error installing mouse hook: {ex.Message}", "ProtectedFolderDragDetector", LogLevel.Error);
+                _logger?.LogEvent($"Error unhooking mouse hook: {ex.Message}", 
+                    nameof(ProtectedFolderDragDetector), LogLevel.Error);
             }
+            
+            _hook = IntPtr.Zero;
+            _isDisposed = true;
         }
 
         #endregion
 
-        #region Hook callback
+        #region Hook
+
+        private void InstallHook()
+        {
+            try
+            {
+                using var cur = Process.GetCurrentProcess();
+                using var mod = cur.MainModule;
+                var hMod = GetModuleHandle(mod?.ModuleName);
+                _hook = SetWindowsHookEx(WH_MOUSE_LL, _mouseProc, hMod, 0);
+
+                if (_hook == IntPtr.Zero)
+                {
+                    _logger?.LogEvent("Failed to install mouse hook for drag detection", 
+                        nameof(ProtectedFolderDragDetector), LogLevel.Error);
+                }
+                else
+                {
+                    _logger?.LogEvent("Drag detection hook installed successfully", 
+                        nameof(ProtectedFolderDragDetector));
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"InstallHook error: {ex.Message}", 
+                    nameof(ProtectedFolderDragDetector), LogLevel.Error);
+            }
+        }
 
         private IntPtr MouseHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
         {
-            if (nCode < 0 || _isDisposed)
-                return CallNextHookEx(_hook, nCode, wParam, lParam);
+            if (nCode < 0 || _isDisposed) return CallNextHookEx(_hook, nCode, wParam, lParam);
 
             try
             {
@@ -186,53 +217,70 @@ namespace TaktisLiteDLP
                 if (msg == WM_LBUTTONDOWN)
                 {
                     var hs = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
-                    _mouseDownPoint = hs.pt;
+                    _lButtonDown = true;
+                    _blockMovesUntilUp = false;
+                    _downPt = hs.pt;
+                    Interlocked.Exchange(ref _decisionOnce, 0);
 
-                    if (_lButtonDown)
-                        return CallNextHookEx(_hook, nCode, wParam, lParam);
-
-                    var child = WindowFromPoint(_mouseDownPoint);
-                    _childAtMouseDown = child;
-                    _mouseDownRootHwnd = child != IntPtr.Zero ? GetAncestor(child, GA_ROOT) : IntPtr.Zero;
-
-                    // Evaluate-once guard reset for this press
-                    Interlocked.Exchange(ref _decisionFlag, 0);
-
-                    // Capture item label under cursor: ListItem/DataItem ancestor best-effort
-                    try
-                    {
-                        _uiItemNameAtDown = GetItemNameAtPoint(_mouseDownPoint);
-                    }
-                    catch { _uiItemNameAtDown = null; }
-
-                    HandleLeftButtonDown();
+                    // Phase 3: classify at mouse-down (cheap single UIA hit-test)
+                    _clickedOnItem = HitIsListItemAtPoint(_downPt);
+                    
+                    // Optional: Debug log UIA chain for first few drags to troubleshoot
+                    // Uncomment this line temporarily if you need to see what's under the cursor:
+                    // DebugLogUiaChain(_downPt);
                 }
                 else if (msg == WM_MOUSEMOVE)
                 {
-                    if (_lButtonDown && _blockMovesUntilUp && _dragSourceIsProtected)
-                        return (IntPtr)1; // swallow move while blocking
+                    if (_lButtonDown && _blockMovesUntilUp) return (IntPtr)1; // swallow while blocked
 
-                    // EARLY TRIGGER: if pointer moved beyond system drag threshold, evaluate now
-                    if (_lButtonDown && _decisionFlag == 0)
+                    if (_lButtonDown && _decisionOnce == 0)
                     {
                         var hs = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
-                        int dx = Math.Abs(hs.pt.X - _mouseDownPoint.X);
-                        int dy = Math.Abs(hs.pt.Y - _mouseDownPoint.Y);
+                        int dx = Math.Abs(hs.pt.X - _downPt.X);
+                        int dy = Math.Abs(hs.pt.Y - _downPt.Y);
+
+                        // Phase 1: drag intent (movement-only trigger)
                         if (dx >= _dragDx || dy >= _dragDy)
                         {
-                            if (Interlocked.Exchange(ref _decisionFlag, 1) == 0)
-                                StartDecisionAsync(); // fire immediately, don’t wait for HoldMillis
+                            if (Interlocked.Exchange(ref _decisionOnce, 1) == 0)
+                            {
+                                // Debug alert: Phase 1 drag intent detected
+                                // COMMENTED OUT during testing to avoid foreground flips that invalidate UIA checks
+                                // _mainWindow.Dispatcher.BeginInvoke(new Action(() =>
+                                // {
+                                //     try
+                                //     {
+                                //         MessageBox.Show($"🎯 DRAG INTENT DETECTED\n" +
+                                //             $"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n" +
+                                //             $"📍 Start Position: ({_downPt.X}, {_downPt.Y})\n" +
+                                //             $"📐 Movement Delta: dx={dx}, dy={dy}\n" +
+                                //             $"🎚️ Drag Threshold: {_dragDx}x{_dragDy}\n" +
+                                //             $"\n🔍 PRELIMINARY UIA CHECK:\n" +
+                                //             $"   • Mouse-down hit test: {(_clickedOnItem ? "✅ On item (file drag likely)" : "❓ Not on item (will re-check)")}\n" +
+                                //             $"\n⚡ NEXT STEP: Starting decision process...\n" +
+                                //             $"   Will anchor UIA detection to Explorer window and\n" +
+                                //             $"   perform comprehensive item detection.", 
+                                //             "🎯 Phase 1: Drag Intent Detected", MessageBoxButton.OK, MessageBoxImage.Information);
+                                //     }
+                                //     catch { /* ignore alert errors */ }
+                                // }));
+                                
+                                StartDecision();
+                            }
                         }
                     }
                 }
                 else if (msg == WM_LBUTTONUP)
                 {
-                    HandleLeftButtonUp();
+                    _lButtonDown = false;
+                    _blockMovesUntilUp = false;
+                    _clickedOnItem = false;
+                    Interlocked.Exchange(ref _decisionOnce, 0);
                 }
             }
             catch (Exception ex)
             {
-                _logger.LogEvent($"Hook error: {ex.Message}", "ProtectedFolderDragDetector", LogLevel.Error);
+                _logger?.LogEvent($"Hook error: {ex.Message}", nameof(ProtectedFolderDragDetector), LogLevel.Error);
             }
 
             return CallNextHookEx(_hook, nCode, wParam, lParam);
@@ -240,716 +288,530 @@ namespace TaktisLiteDLP
 
         #endregion
 
-        #region Event handlers
+        #region Phases
 
-        private void HandleLeftButtonDown()
+        /// <summary>Phase 2+4 decision with robust anchored UIA detection</summary>
+        private void StartDecision()
         {
-            _lButtonDown = true;
-            _blockMovesUntilUp = false;
-
-            // Cancel any prior hold
-            try { _holdCts?.Cancel(); _holdCts?.Dispose(); } catch { }
-            _holdCts = new CancellationTokenSource();
-            var token = _holdCts.Token;
-
-            // Timed fallback in case the user “press-holds” without moving
-            Task.Run(async () =>
+            try
             {
-                try
+                // Phase 2 first (we need hwnd to anchor UIA anyway)
+                if (!ForegroundIsExplorer(out var hwnd, out var title))
                 {
-                    await Task.Delay(HoldMillis, token);
-                    if (token.IsCancellationRequested || !_lButtonDown) return;
-
-                    // Has the early decision started already?
-                    if (Interlocked.Exchange(ref _decisionFlag, 1) != 0) return;
-
-                    StartDecisionAsync();
+                    _logger?.LogEvent("Foreground window is not Explorer - ignoring drag", nameof(ProtectedFolderDragDetector));
+                    return;
                 }
-                catch (OperationCanceledException) { /* normal */ }
-                catch (Exception ex)
+
+                // Phase 3: if our optimistic mouse-down test said "not on item",
+                // do a robust re-check anchored to the Explorer hwnd.
+                if (!_clickedOnItem)
                 {
-                    _logger.LogEvent($"Hold timer error: {ex.Message}", "ProtectedFolderDragDetector", LogLevel.Error);
-                }
-            }, token);
-        }
-
-        private void StartDecisionAsync()
-        {
-            // Fire-and-forget; all COM/UIA is read-only
-            Task.Run(() =>
-            {
-                try
-                {
-                    // Get the exact dragged item's path (single file/folder path)
-                    var draggedPath = GetDraggedItemPath();
-                    _logger.LogEvent($"Hold: dragged item path = '{draggedPath ?? "<null>"}'", "ProtectedFolderDragDetector", LogLevel.Info);
-
-                    // Keep folder-based policy by deriving the parent folder from the dragged item
-                    _dragSourcePathAtHold = string.IsNullOrEmpty(draggedPath) ? null
-                        : (Directory.Exists(draggedPath) ? draggedPath : Path.GetDirectoryName(draggedPath));
-
-                    _logger.LogEvent($"Hold: selection-based source = '{_dragSourcePathAtHold ?? "<null>"}'",
-                        "ProtectedFolderDragDetector", LogLevel.Info);
-
-                    // Fail-closed if unknown
-                    if (string.IsNullOrEmpty(_dragSourcePathAtHold))
+                    if (!IsFileItemUnderPoint(hwnd, _downPt))
                     {
-                        _logger.LogEvent("No path resolved → deny by policy (blocking drag).", "ProtectedFolderDragDetector", LogLevel.Warning);
-                        _dragSourceIsProtected = true;
-                        SendEscapeKey();                      // cancel the in-flight drag
-                        _blockMovesUntilUp = true;            // swallow further moves
-                        _mainWindow.Dispatcher.BeginInvoke(DispatcherPriority.Normal,
-                            new Action(() => ShowDragAuthorizationDialog("<unknown source>")));
+                        // still not on an item → treat as lasso/empty
+                        _logger?.LogEvent("Mouse down not on item - ignoring drag", nameof(ProtectedFolderDragDetector));
+                        
+                        // Debug alert: Lasso/empty drag detected
+                        _mainWindow.Dispatcher.BeginInvoke(new Action(() =>
+                        {
+                            try
+                            {
+                                var dpi = GetDpiForWindow(hwnd);
+                                var logicalPt = ToLogicalForUia(hwnd, _downPt);
+                                MessageBox.Show($"🚫 LASSO/EMPTY DRAG DETECTED\n" +
+                                    $"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n" +
+                                    $"📍 Physical coords: ({_downPt.X}, {_downPt.Y})\n" +
+                                    $"📍 Logical coords: ({logicalPt.X:F1}, {logicalPt.Y:F1})\n" +
+                                    $"🖥️ Explorer HWND: 0x{hwnd.ToInt64():X}\n" +
+                                    $"📊 Window DPI: {dpi}\n" +
+                                    $"\n🔍 UIA DETECTION RESULTS:\n" +
+                                    $"   • Initial mouse-down test: {(_clickedOnItem ? "✅ On item" : "❌ Not on item")}\n" +
+                                    $"   • Anchored re-check (both coords): ❌ Not on item\n" +
+                                    $"   • Final result: LASSO/EMPTY DRAG\n" +
+                                    $"\n⚡ OPERATION: ✅ ALLOW (not blocking)\n" +
+                                    $"   This appears to be a lasso selection or empty area drag.\n" +
+                                    $"   No files are being dragged, so operation is permitted.", 
+                                    "🔍 UIA Detection: Lasso/Empty Drag", MessageBoxButton.OK, MessageBoxImage.Information);
+                            }
+                            catch { /* ignore alert errors */ }
+                        }));
+                        
                         return;
                     }
+                    _clickedOnItem = true; // upgrade: it IS a file drag
+                }
 
-                    _dragSourceIsProtected = IsPathProtected(_dragSourcePathAtHold);
-
-                    if (_dragSourceIsProtected)
+                // Phase 4: title indicates protected tab?
+                bool isVaultTab = LooksLikeActiveTabIsVault(title);
+                if (!isVaultTab) 
+                {
+                    _logger?.LogEvent($"Active tab '{title}' does not match vault leaf '{_vaultLeaf}' - allowing drag", 
+                        nameof(ProtectedFolderDragDetector));
+                    
+                    // Debug alert: Valid drag (not from protected folder)
+                    _mainWindow.Dispatcher.BeginInvoke(new Action(() =>
                     {
-                        if (!IsDragAuthorized())
+                        try
                         {
-                            _logger.LogEvent("Protected path and not authorized → blocking drag.", "ProtectedFolderDragDetector", LogLevel.Warning);
-                            SendEscapeKey();           // cancel any in-flight drag
-                            _blockMovesUntilUp = true; // swallow further moves
-
-                            // Ask user (async on UI thread)
-                            _mainWindow.Dispatcher.BeginInvoke(DispatcherPriority.Normal,
-                                new Action(() => ShowDragAuthorizationDialog(_dragSourcePathAtHold)));
+                            var dpi = GetDpiForWindow(hwnd);
+                            var logicalPt = ToLogicalForUia(hwnd, _downPt);
+                            MessageBox.Show($"✅ VALID FILE DRAG DETECTED\n" +
+                                $"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n" +
+                                $"📍 Physical coords: ({_downPt.X}, {_downPt.Y})\n" +
+                                $"📍 Logical coords: ({logicalPt.X:F1}, {logicalPt.Y:F1})\n" +
+                                $"🖥️ Explorer Window: '{title}'\n" +
+                                $"🗂️ Protected Vault: '{_vaultLeaf}'\n" +
+                                $"📊 Window DPI: {dpi}\n" +
+                                $"\n🔍 UIA DETECTION RESULTS:\n" +
+                                $"   • Initial test: {(_clickedOnItem ? "✅ On item" : "❌ Not on item → ✅ Upgraded on re-check")}\n" +
+                                $"   • Multi-coord detection: ✅ FILE ITEM DETECTED\n" +
+                                $"\n🛡️ PROTECTION CHECK:\n" +
+                                $"   • Is protected tab: {(isVaultTab ? "🔒 YES" : "🔓 NO")}\n" +
+                                $"   • Tab matches vault: {(isVaultTab ? "⚠️ MATCH" : "✅ NO MATCH")}\n" +
+                                $"\n⚡ OPERATION: ✅ ALLOW (not from protected folder)\n" +
+                                $"   File drag detected but source is not protected.", 
+                                "🔍 UIA Detection: Valid File Drag", MessageBoxButton.OK, MessageBoxImage.Information);
                         }
-                        else
-                        {
-                            _logger.LogEvent("Protected path but recently authorized → allow.", "ProtectedFolderDragDetector", LogLevel.Info);
-                        }
-                    }
-                    else
+                        catch { /* ignore alert errors */ }
+                    }));
+                    
+                    return;
+                }
+                
+                // Protected: cancel & block moves until up
+                SendEscapeKey();
+                _blockMovesUntilUp = true;
+                _logger?.LogEvent($"Blocked drag from protected tab (title='{title}', vault='{_vaultLeaf}')", 
+                    nameof(ProtectedFolderDragDetector), LogLevel.Warning);
+                
+                // Debug alert: Protected drag detected - will be blocked
+                _mainWindow.Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    try
                     {
-                        _logger.LogEvent("Unprotected path → allow drag.", "ProtectedFolderDragDetector", LogLevel.Info);
+                        var dpi = GetDpiForWindow(hwnd);
+                        var logicalPt = ToLogicalForUia(hwnd, _downPt);
+                        MessageBox.Show($"🚨 PROTECTED FILE DRAG BLOCKED\n" +
+                            $"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n" +
+                            $"📍 Physical coords: ({_downPt.X}, {_downPt.Y})\n" +
+                            $"📍 Logical coords: ({logicalPt.X:F1}, {logicalPt.Y:F1})\n" +
+                            $"🖥️ Explorer Window: '{title}'\n" +
+                            $"🗂️ Protected Vault: '{_vaultLeaf}'\n" +
+                            $"📊 Window DPI: {dpi}\n" +
+                            $"\n🔍 UIA DETECTION RESULTS:\n" +
+                            $"   • Initial test: {(_clickedOnItem ? "✅ On item" : "❌ Not on item → ✅ Upgraded on re-check")}\n" +
+                            $"   • Multi-coord detection: ✅ FILE ITEM DETECTED\n" +
+                            $"\n🛡️ PROTECTION CHECK:\n" +
+                            $"   • Is protected tab: 🔒 YES\n" +
+                            $"   • Tab matches vault: ⚠️ MATCH CONFIRMED\n" +
+                            $"   • Security policy: 🚫 BLOCK DRAG\n" +
+                            $"\n⚡ OPERATION: 🛑 BLOCKED (from protected folder)\n" +
+                            $"   File drag from protected folder has been cancelled.\n" +
+                            $"   ESC key sent to interrupt the drag operation.", 
+                            "🛡️ Security: Protected Drag Blocked", MessageBoxButton.OK, MessageBoxImage.Warning);
                     }
+                    catch { /* ignore alert errors */ }
+                }));
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Decision error: {ex.Message}", nameof(ProtectedFolderDragDetector), LogLevel.Error);
+            }
+        }
+
+        /// <summary>Phase 2: must be Explorer (class + exe name) - now returns HWND for anchored UIA</summary>
+        private bool ForegroundIsExplorer(out IntPtr hwnd, out string title)
+        {
+            title = string.Empty;
+            hwnd = GetForegroundWindow();
+            if (hwnd == IntPtr.Zero) return false;
+
+            var cls = new StringBuilder(128);
+            GetClassName(hwnd, cls, cls.Capacity);
+            var className = cls.ToString();
+
+            var sbTitle = new StringBuilder(1024);
+            GetWindowText(hwnd, sbTitle, sbTitle.Capacity);
+            title = sbTitle.ToString();
+
+            GetWindowThreadProcessId(hwnd, out uint pid);
+            try
+            {
+                using var p = Process.GetProcessById((int)pid);
+                return className == "CabinetWClass" &&
+                       p.ProcessName.Equals("explorer", StringComparison.OrdinalIgnoreCase);
+            }
+            catch { return false; }
+        }
+
+        /// <summary>Phase 3: single UIA hit-test at mouse-down to decide "on item" vs "background".</summary>
+        private static bool HitIsListItemAtPoint(POINT pt)
+        {
+            return RunOnSta(() =>
+            {
+                try
+                {
+                    var el = UIA.AutomationElement.FromPoint(new System.Windows.Point(pt.X, pt.Y));
+                    if (el == null) return false;
+
+                    // First try Control view
+                    var walker = UIA.TreeWalker.ControlViewWalker;
+                    if (IsInsideItemByWalking(el, walker)) return true;
+
+                    // Fallback: Raw view can see through some virtualization/xaml islands
+                    var rawWalker = UIA.TreeWalker.RawViewWalker;
+                    return IsInsideItemByWalking(el, rawWalker);
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogEvent($"Decision error: {ex.Message}", "ProtectedFolderDragDetector", LogLevel.Error);
+                    // Log UIA errors for debugging but don't fail the detection
+                    System.Diagnostics.Debug.WriteLine($"UIA hit test error: {ex.Message}");
+                    return false;
                 }
             });
         }
 
-        private void HandleLeftButtonUp()
+        /// <summary>
+        /// Robust file item detection at point:
+        /// 1) UIA FromPoint (physical + 96-DPI)
+        /// 2) UIA anchored at child HWND under the cursor (WindowFromPoint)
+        /// 3) Enumerate likely item types (incl. Custom+SelectionItem) under anchored subtree
+        /// 4) MSAA AccessibleObjectFromPoint fallback (role/default action)
+        /// </summary>
+        private static bool IsFileItemUnderPoint(IntPtr explorerHwnd, POINT pt)
         {
-            _lButtonDown = false;
-            _blockMovesUntilUp = false;
-            _mouseDownRootHwnd = IntPtr.Zero;
-            _childAtMouseDown  = IntPtr.Zero;
-            _uiItemNameAtDown  = null;
-
-            // Reset decision guard
-            Interlocked.Exchange(ref _decisionFlag, 0);
-
-            try { _holdCts?.Cancel(); _holdCts?.Dispose(); } catch { }
-            _holdCts = null;
-        }
-
-        #endregion
-
-        #region Core: selection-based source path + dragged item
-
-        // Return ONE path – the item actually being dragged, when possible.
-        private string GetDraggedItemPath()
-        {
-            try
+            return RunOnSta(() =>
             {
-                var root = _mouseDownRootHwnd;
-                if (root == IntPtr.Zero)
-                {
-                    var fg = GetForegroundWindow();
-                    if (fg == IntPtr.Zero) return null;
-                    root = GetAncestor(fg, GA_ROOT);
-                }
-                if (root == IntPtr.Zero) return null;
-
-                // Choose the correct tab in this Explorer window
-                if (!PickBestExplorerTab(root, out dynamic wBest)) return null;
-
+                // --- 1) UIA FromPoint (both coord spaces) ---
                 try
                 {
-                    // 1) Prefer the selected item whose Name matches the UI item we clicked
-                    var doc = wBest.Document;
-                    var selected = doc?.SelectedItems();
-                    if (selected != null)
-                    {
-                        int count = SafeGet(() => (int)selected.Count);
-                        if (count > 0)
-                        {
-                            if (!string.IsNullOrEmpty(_uiItemNameAtDown))
-                            {
-                                for (int i = 0; i < count; i++)
-                                {
-                                    var it = selected.Item(i);
-                                    try
-                                    {
-                                        string nm = SafeGet(() => (string)it.Name);
-                                        string p  = SafeGet(() => (string)it.Path);
-                                        if (!string.IsNullOrEmpty(p) && NamesMatch(nm, _uiItemNameAtDown))
-                                            return p;
-                                    }
-                                    finally { SafeRelease(it); }
-                                }
-                            }
-                            // 2) Else use the tab's FocusedItem (often the one you clicked)
-                            try
-                            {
-                                var focused = doc?.FocusedItem;
-                                string p = SafeGet(() => (string)focused?.Path);
-                                if (!string.IsNullOrEmpty(p)) return p;
-                            } catch { /* ignore */ }
+                    var pRaw = new System.Windows.Point(pt.X, pt.Y);
+                    var pDpi = ToLogicalForUia(explorerHwnd, pt);
 
-                            // 3) Else: first selected item
-                            try
-                            {
-                                var first = selected.Item(0);
-                                string p = SafeGet(() => (string)first.Path);
-                                if (!string.IsNullOrEmpty(p)) return p;
-                            } catch { /* ignore */ }
-                        }
-                    }
+                    var hitRaw = UIA.AutomationElement.FromPoint(pRaw);
+                    if (AscendIsItem(hitRaw)) return true;
+
+                    var hitDpi = UIA.AutomationElement.FromPoint(pDpi);
+                    if (AscendIsItem(hitDpi)) return true;
                 }
-                finally { SafeRelease(wBest); }
-            }
-            catch { }
-            return null;
-        }
+                catch { /* ignore and keep going */ }
 
-        private static bool NamesMatch(string a, string b)
-        {
-            if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b)) return false;
-            if (string.Equals(a, b, StringComparison.OrdinalIgnoreCase)) return true;
-            // tolerate hidden extensions setting: compare without extensions too
-            try
-            {
-                var na = Path.GetFileNameWithoutExtension(a);
-                var nb = Path.GetFileNameWithoutExtension(b);
-                return string.Equals(na, nb, StringComparison.OrdinalIgnoreCase);
-            } catch { return false; }
-        }
-
-        private static T SafeGet<T>(Func<T> f) { try { return f(); } catch { return default; } }
-        private static void SafeRelease(object o) { try { if (o != null && Marshal.IsComObject(o)) Marshal.ReleaseComObject(o); } catch { } }
-
-        static T TryGet<T>(Func<T> f)
-        {
-            for (int i = 0; i < 2; i++)
-            {
-                try { return f(); } catch { Thread.Sleep(40); }
-            }
-            return default;
-        }
-
-        // Pick the Explorer tab that actually owns the control we clicked, using strong signals.
-        // Includes: child HWND ownership, geometry, selection/focused match to UI item, and tab label hinting.
-        private bool PickBestExplorerTab(IntPtr rootExplorerHwnd, out dynamic bestWindow)
-        {
-            bestWindow = null;
-            dynamic shell = null;
-            dynamic windows = null;
-            try
-            {
-                var shellType = Type.GetTypeFromProgID("Shell.Application");
-                if (shellType == null) return false;
-                shell = Activator.CreateInstance(shellType);
-                windows = shell.Windows();
-
-                string selectedTabLabel = null;
-                try { selectedTabLabel = GetSelectedTabName(rootExplorerHwnd); } catch { }
-
-                (dynamic win, int score)? best = null;
-
-                foreach (var w in windows)
-                {
-                    try
-                    {
-                        string fullName = SafeGet(() => (string)w.FullName);
-                        if (string.IsNullOrEmpty(fullName) || !fullName.EndsWith("explorer.exe", StringComparison.OrdinalIgnoreCase))
-                            continue;
-
-                        IntPtr hwnd = new IntPtr((long)w.HWND);
-                        var root = GetAncestor(hwnd, GA_ROOT);
-                        if (root != rootExplorerHwnd && !IsChild(rootExplorerHwnd, hwnd))
-                            continue;
-
-                        int score = 1000;
-
-                        // (A) Strong: this tab owns the exact child we pressed on
-                        if (_childAtMouseDown != IntPtr.Zero && (IsChild(hwnd, _childAtMouseDown) || hwnd == _childAtMouseDown))
-                            score -= 700;
-
-                        // (B) Geometry: mouse point inside this tab's rect
-                        if (GetWindowRect(hwnd, out var rc) && PtInRect(rc, _mouseDownPoint))
-                            score -= 200;
-
-                        // (C) Strongest: selection/focused item name matches the UI item we clicked
-                        try
-                        {
-                            var doc = SafeGet(() => w.Document);
-                            var sel = SafeGet(() => doc?.SelectedItems());
-                            int cnt = SafeGet(() => sel != null ? (int)sel.Count : 0);
-                            if (cnt > 0) score -= 50; // small bias toward tabs that actually have selection
-
-                            if (!string.IsNullOrEmpty(_uiItemNameAtDown))
-                            {
-                                bool matched = false;
-                                for (int i = 0; i < cnt; i++)
-                                {
-                                    var it = SafeGet(() => sel.Item(i));
-                                    try
-                                    {
-                                        string nm = SafeGet(() => (string)it?.Name);
-                                        if (NamesMatch(nm, _uiItemNameAtDown)) { score -= 800; matched = true; break; }
-                                    }
-                                    finally { SafeRelease(it); }
-                                }
-
-                                if (!matched)
-                                {
-                                    string fn = SafeGet(() => (string)doc?.FocusedItem?.Name);
-                                    if (NamesMatch(fn, _uiItemNameAtDown)) score -= 500;
-                                }
-                            }
-
-                            SafeRelease(sel);
-                            SafeRelease(doc);
-                        }
-                        catch { /* best-effort */ }
-
-                        // (D) Title/label hints
-                        try
-                        {
-                            string locName = SafeGet(() => (string)w.LocationName);
-                            string url     = SafeGet(() => (string)w.LocationURL);
-                            string urlLeaf = null;
-                            if (!string.IsNullOrEmpty(url))
-                            {
-                                var un = Uri.UnescapeDataString(url);
-                                urlLeaf = Path.GetFileName(un.TrimEnd('/', '\\'));
-                            }
-                            if (!string.IsNullOrEmpty(selectedTabLabel))
-                            {
-                                if (!string.IsNullOrEmpty(locName) &&
-                                    string.Equals(locName, selectedTabLabel, StringComparison.OrdinalIgnoreCase)) score -= 180;
-                                else if (!string.IsNullOrEmpty(urlLeaf) &&
-                                         string.Equals(urlLeaf, selectedTabLabel, StringComparison.OrdinalIgnoreCase)) score -= 120;
-                            }
-                        } catch { }
-
-                        if (best == null || score < best.Value.score) best = (w, score);
-                    }
-                    catch { /* ignore this candidate */ }
-                }
-
-                if (best == null) return false;
-                bestWindow = best.Value.win; // caller will release
-                return true;
-            }
-            catch { return false; }
-            finally
-            {
-                SafeRelease(windows);
-                SafeRelease(shell);
-            }
-        }
-
-        // Best-effort: read the currently selected tab label, with retries to survive Win11 tab animations/overlays.
-        private string GetSelectedTabName(IntPtr hwnd)
-        {
-            const int tries = 2;
-            for (int t = 0; t < tries; t++)
-            {
+                // --- 2) Anchor at child HWND under the cursor ---
+                UIA.AutomationElement anchor = null;
                 try
                 {
-                    var root = UIA.AutomationElement.FromHandle(hwnd);
-                    if (root == null) return null;
-
-                    // Prefer SelectionPattern on the Tab container (parent of TabItems)
-                    var tab = root.FindFirst(UIA.TreeScope.Descendants,
-                        new UIA.PropertyCondition(UIA.AutomationElement.ControlTypeProperty, UIA.ControlType.Tab));
-                    if (tab != null && tab.TryGetCurrentPattern(UIA.SelectionPattern.Pattern, out var spObj))
+                    var child = WindowFromPoint(pt);
+                    if (child != IntPtr.Zero)
                     {
-                        var sp = (UIA.SelectionPattern)spObj;
-                        var sel = sp.Current.GetSelection();
-                        if (sel != null && sel.Length > 0) return sel[0].Current.Name;
+                        anchor = UIA.AutomationElement.FromHandle(child);
+                        if (AscendIsItem(anchor)) return true; // sometimes child is already the item or inside it
                     }
+                }
+                catch { /* continue */ }
 
-                    // Use ControlView first
-                    var tabItems = root.FindAll(
-                        UIA.TreeScope.Descendants,
-                        new UIA.PropertyCondition(UIA.AutomationElement.ControlTypeProperty, UIA.ControlType.TabItem));
-
-                    for (int i = 0; i < tabItems.Count; i++)
-                    {
-                        var ti = tabItems[i];
-                        try
-                        {
-                            if (IsOverlayElement(ti)) continue;
-
-                            if (ti.TryGetCurrentPattern(UIA.SelectionItemPattern.Pattern, out var siObj))
-                            {
-                                var sel = (UIA.SelectionItemPattern)siObj;
-                                if (sel.Current.IsSelected)
-                                    return ti.Current.Name;
-                            }
-                        }
-                        catch { }
-                    }
-
-                    // RawView fallback
-                    try
-                    {
-                        var rawWalker = UIA.TreeWalker.RawViewWalker;
-                        var rawTabItems = new List<UIA.AutomationElement>();
-                        CollectTabItemsFromRawView(root, rawWalker, rawTabItems);
-
-                        foreach (var ti in rawTabItems)
-                        {
-                            try
-                            {
-                                if (IsOverlayElement(ti)) continue;
-
-                                if (ti.TryGetCurrentPattern(UIA.SelectionItemPattern.Pattern, out var siObj))
-                                {
-                                    var sel = (UIA.SelectionItemPattern)siObj;
-                                    if (sel.Current.IsSelected)
-                                        return ti.Current.Name;
-                                }
-                            }
-                            catch { }
-                        }
-                    }
-                    catch { }
+                // If child anchor is null, fall back to explorer root; else use the anchor subtree
+                UIA.AutomationElement root = null;
+                try
+                {
+                    root = (anchor != null) ? anchor : UIA.AutomationElement.FromHandle(explorerHwnd);
                 }
                 catch { }
 
-                Thread.Sleep(50); // ~100 ms total over 2 tries
-            }
-            return null;
+                // --- 3) Enumerate likely item types under anchored subtree ---
+                try
+                {
+                    if (root != null)
+                    {
+                        var cond = new UIA.OrCondition(
+                            new UIA.PropertyCondition(UIA.AutomationElement.ControlTypeProperty, UIA.ControlType.ListItem),
+                            new UIA.PropertyCondition(UIA.AutomationElement.ControlTypeProperty, UIA.ControlType.DataItem),
+                            new UIA.AndCondition(
+                                new UIA.PropertyCondition(UIA.AutomationElement.ControlTypeProperty, UIA.ControlType.Custom),
+                                new UIA.PropertyCondition(UIA.AutomationElement.IsSelectionItemPatternAvailableProperty, true)
+                            )
+                        );
+
+                        var pRaw = new System.Windows.Point(pt.X, pt.Y);
+                        var pDpi = ToLogicalForUia(explorerHwnd, pt);
+                        const double tol = 6.0;
+
+                        var items = root.FindAll(UIA.TreeScope.Subtree, cond);
+                        for (int i = 0; i < items.Count; i++)
+                        {
+                            try
+                            {
+                                var r = items[i].Current.BoundingRectangle;
+                                if (r.IsEmpty) continue;
+
+                                bool containsRaw = pRaw.X >= r.Left - tol && pRaw.X <= r.Right + tol &&
+                                                   pRaw.Y >= r.Top  - tol && pRaw.Y <= r.Bottom + tol;
+
+                                bool containsDpi = pDpi.X >= r.Left - tol && pDpi.X <= r.Right + tol &&
+                                                   pDpi.Y >= r.Top  - tol && pDpi.Y <= r.Bottom + tol;
+
+                                if (containsRaw || containsDpi)
+                                    return true;
+                            }
+                            catch { /* continue */ }
+                        }
+                    }
+                }
+                catch { /* continue */ }
+
+                // --- 4) MSAA fallback: AccessibleObjectFromPoint ---
+                try
+                {
+                    if (LooksLikeMsaaListItem(pt)) return true;
+                }
+                catch { /* ignore */ }
+
+                return false;
+            });
         }
 
-        // Helper to ignore overlays: check if element or its parent chain includes "PopupHost" or is IsOffscreen
-        private bool IsOverlayElement(UIA.AutomationElement element)
+        /// <summary>
+        /// MSAA hit-test: treat as a file item if role looks like a list/tree item
+        /// or default action looks like "Open".
+        /// This works even when UIA cannot see through the XAML island.
+        /// </summary>
+        private static bool LooksLikeMsaaListItem(POINT pt)
         {
+            IAccessible acc = null;
+            IAccessible childAcc = null;
             try
             {
-                var current = element;
-                var walker = UIA.TreeWalker.RawViewWalker;
+                object childVar;
+                if (AccessibleObjectFromPoint(pt, out acc, out childVar) < 0 || acc == null)
+                    return false;
 
-                while (current != null)
+                // If we got a child IAccessible, drill into it
+                object target = 0; // CHILDID_SELF
+                if (childVar is int ci && ci != 0)
+                {
+                    target = ci;
+                }
+                else if (childVar is IAccessible cacc)
+                {
+                    childAcc = cacc;
+                    acc = childAcc;
+                    target = 0; // self of the child acc
+                }
+
+                // Role
+                int role = 0;
+                try
+                {
+                    var r = acc.get_accRole(target);
+                    if (r is int ri) role = ri;
+                    else if (r is uint ru) role = unchecked((int)ru);
+                }
+                catch { /* ignore */ }
+
+                // Default action
+                string defAct = "";
+                try { defAct = acc.get_accDefaultAction(target) ?? ""; } catch { }
+
+                // Heuristics:
+                // ROLE_SYSTEM_LISTITEM is 0x22 (34). Tree/outline items vary; don't hardcode all.
+                // Also accept anything whose default action says "Open" (localized UIs often keep "Open").
+                if (role == 0x22 /* listitem */)
+                    return true;
+
+                if (!string.IsNullOrEmpty(defAct) &&
+                    defAct.IndexOf("open", StringComparison.OrdinalIgnoreCase) >= 0)
+                    return true;
+
+                // If neither matched, not confident it's a file row
+                return false;
+            }
+            finally
+            {
+                try { if (childAcc != null) Marshal.FinalReleaseComObject(childAcc); } catch { }
+                try { if (acc != null) Marshal.FinalReleaseComObject(acc); } catch { }
+            }
+        }
+
+        private static bool AscendIsItem(UIA.AutomationElement el)
+        {
+            if (el == null) return false;
+            return Ascend(el, UIA.TreeWalker.ControlViewWalker) ||
+                   Ascend(el, UIA.TreeWalker.RawViewWalker);
+
+            static bool Ascend(UIA.AutomationElement start, UIA.TreeWalker walker)
+            {
+                int depth = 0;
+                for (var cur = start; cur != null && depth < 64; cur = SafeGetParent(cur, walker), depth++)
                 {
                     try
                     {
-                        if (current.Current.IsOffscreen) return true;
+                        var ct = cur.Current.ControlType;
+                        if (ct == UIA.ControlType.ListItem ||
+                            ct == UIA.ControlType.DataItem ||
+                            ct == UIA.ControlType.TreeItem)
+                            return true;
 
-                        string className = current.Current.ClassName;
-                        if (!string.IsNullOrEmpty(className) && className.Contains("PopupHost")) return true;
+                        // Win11 Explorer sometimes surfaces items as Custom but selectable
+                        if (ct == UIA.ControlType.Custom &&
+                            cur.TryGetCurrentPattern(UIA.SelectionItemPattern.Pattern, out _))
+                            return true;
                     }
-                    catch { }
+                    catch { /* keep walking */ }
+                }
+                return false;
+            }
+        }
+        
+        /// <summary>
+        /// Helper: run a function on a temporary STA thread and return its result
+        /// UIA calls are more reliable when run on STA threads
+        /// </summary>
+        private static T RunOnSta<T>(Func<T> func)
+        {
+            if (Thread.CurrentThread.GetApartmentState() == ApartmentState.STA)
+                return func();
 
-                    current = walker.GetParent(current);
+            T result = default!;
+            Exception ex = null!;
+            var t = new Thread(() =>
+            {
+                try { result = func(); } catch (Exception e) { ex = e; }
+            });
+            t.SetApartmentState(ApartmentState.STA);
+            t.IsBackground = true;
+            t.Start();
+            t.Join();
+            if (ex != null) throw ex;
+            return result;
+        }
+        
+        /// <summary>
+        /// Walks up the UIA tree looking for ListItem/DataItem/TreeItem ancestors
+        /// Doesn't break on Pane/List to handle Win11 Explorer's nested structure
+        /// </summary>
+        private static bool IsInsideItemByWalking(UIA.AutomationElement start, UIA.TreeWalker walker)
+        {
+            int depth = 0;
+            for (var cur = start; cur != null && depth < 64; cur = SafeGetParent(cur, walker), depth++)
+            {
+                try
+                {
+                    // Primary heuristic: ControlType is an item type
+                    var ct = cur.Current.ControlType;
+                    if (ct == UIA.ControlType.ListItem ||
+                        ct == UIA.ControlType.DataItem ||
+                        ct == UIA.ControlType.TreeItem)
+                        return true;
+
+                    // Secondary heuristic: supports selection or invoke patterns (common for items)
+                    if (HasAnyPattern(cur, UIA.SelectionItemPatternIdentifiers.Pattern, UIA.InvokePatternIdentifiers.Pattern))
+                        return true;
+
+                    // Tertiary heuristic: bounding rect looks like an item container and contains the point of the starting element
+                    // Note: we don't have the original point here; skip to avoid false positives.
+                }
+                catch
+                {
+                    // Ignore per-node exceptions and keep walking
                 }
             }
-            catch { }
             return false;
         }
 
-        // Recursively collect TabItems from RawView
-        private void CollectTabItemsFromRawView(UIA.AutomationElement element, UIA.TreeWalker walker, List<UIA.AutomationElement> tabItems)
+        private static UIA.AutomationElement SafeGetParent(UIA.AutomationElement el, UIA.TreeWalker walker)
         {
-            if (element == null) return;
-
-            try
-            {
-                if (element.Current.ControlType == UIA.ControlType.TabItem)
-                {
-                    tabItems.Add(element);
-                }
-
-                var child = walker.GetFirstChild(element);
-                while (child != null)
-                {
-                    CollectTabItemsFromRawView(child, walker, tabItems);
-                    child = walker.GetNextSibling(child);
-                }
-            }
-            catch { }
-        }
-
-        // Try to find the item name (ListItem/DataItem) at the given screen point by walking up the UIA tree.
-        private string GetItemNameAtPoint(POINT pt)
-        {
-            try
-            {
-                var el = UIA.AutomationElement.FromPoint(new System.Windows.Point(pt.X, pt.Y));
-                if (el == null) return null;
-
-                UIA.AutomationElement cur = el;
-                var walker = UIA.TreeWalker.ControlViewWalker;
-
-                while (cur != null)
-                {
-                    var ct = cur.Current.ControlType;
-                    if (ct == UIA.ControlType.ListItem || ct == UIA.ControlType.DataItem)
-                        return cur.Current.Name;
-
-                    cur = walker.GetParent(cur);
-                }
-
-                return el.Current.ControlType == UIA.ControlType.ListItem || el.Current.ControlType == UIA.ControlType.DataItem
-                    ? el.Current.Name
-                    : null;
-            }
-            catch { return null; }
-        }
-
-        /// <summary> Returns the folder considered the "drag source" from selection. </summary>
-        private string GetCurrentExplorerPath()
-        {
-            try
-            {
-                // Resolve a top-level Explorer window
-                var root = _mouseDownRootHwnd;
-                if (root == IntPtr.Zero)
-                {
-                    var fg = GetForegroundWindow();
-                    if (fg == IntPtr.Zero) return null;
-                    root = GetAncestor(fg, GA_ROOT);
-                }
-                if (root == IntPtr.Zero) return null;
-
-                // Skip taskbar
-                var sbClass = new System.Text.StringBuilder(128);
-                GetClassName(root, sbClass, sbClass.Capacity);
-                if (string.Equals(sbClass.ToString(), "Shell_TrayWnd", StringComparison.Ordinal))
-                    return null;
-
-                // Ensure it's Explorer
-                GetWindowThreadProcessId(root, out uint pid);
-                using (var p = Process.GetProcessById((int)pid))
-                {
-                    if (!p.ProcessName.Equals("explorer", StringComparison.OrdinalIgnoreCase))
-                        return null;
-                }
-
-                // Light cache per window
-                if (root == _lastHwndCached && (DateTime.UtcNow - _lastPathWhen).TotalMilliseconds < PathCacheMs)
-                    return _lastPathCached;
-
-                var paths = RunOnSta(() => GetCurrentSelectionPaths(root)) ?? new List<string>();
-                if (paths.Count == 0)
-                {
-                    _lastHwndCached = root; _lastPathCached = null; _lastPathWhen = DateTime.UtcNow;
-                    return null;
-                }
-
-                var folder = GetSelectionFolderFromPaths(paths);
-                _lastHwndCached = root; _lastPathCached = folder; _lastPathWhen = DateTime.UtcNow;
-                return folder;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogEvent($"GetCurrentExplorerPath error: {ex.Message}", "ProtectedFolderDragDetector", LogLevel.Error);
-                return null;
-            }
+            try { return walker.GetParent(el); } catch { return null; }
         }
 
         /// <summary>
-        /// Read file/folder paths of current selection from the given Explorer window.
-        /// Always return the full, correct set of tabs that belong to this one Explorer window.
+        /// Convert physical pixel coordinates to logical (96-DPI) coordinates for UIA
+        /// Handles DPI scaling mismatches between low-level hook and UIA providers
         /// </summary>
-        private List<string> GetCurrentSelectionPaths(IntPtr rootExplorerHwnd)
+        private static System.Windows.Point ToLogicalForUia(IntPtr hwnd, POINT pt)
         {
-            var result = new List<string>();
-            var seenHwnds = new HashSet<IntPtr>();
-            dynamic shell = null;
-            dynamic windows = null;
             try
             {
-                var shellType = Type.GetTypeFromProgID("Shell.Application");
-                if (shellType == null) return result;
-
-                shell = Activator.CreateInstance(shellType);
-                windows = shell.Windows();
-
-                foreach (var w in windows)
-                {
-                    try
-                    {
-                        string fullName = TryGet(() => (string)w.FullName);
-                        if (string.IsNullOrEmpty(fullName) || !fullName.EndsWith("explorer.exe", StringComparison.OrdinalIgnoreCase))
-                            continue;
-
-                        IntPtr hwnd = new IntPtr(TryGet(() => (long)w.HWND));
-                        if (hwnd == IntPtr.Zero) continue;
-
-                        // Filter by frame robustly
-                        var root = GetAncestor(hwnd, GA_ROOT);
-                        if (root != rootExplorerHwnd && !IsChild(rootExplorerHwnd, hwnd))
-                            continue;
-
-                        // De-dup by HWND
-                        if (!seenHwnds.Add(hwnd)) continue;
-
-                        // SelectedItems() returns FolderItems
-                        var doc = TryGet(() => w.Document);
-                        var selected = TryGet(() => doc?.SelectedItems());
-                        if (selected == null) continue;
-
-                        int count = TryGet(() => (int)selected.Count);
-                        for (int i = 0; i < count; i++)
-                        {
-                            var item = TryGet(() => selected.Item(i));
-                            if (item == null) continue;
-
-                            string path = null;
-                            try
-                            {
-                                path = TryGet(() => (string)item.Path);
-
-                                if (string.IsNullOrEmpty(path))
-                                {
-                                    string locationUrl = TryGet(() => (string)w.LocationURL);
-                                    if (!string.IsNullOrEmpty(locationUrl) && locationUrl.StartsWith("file:///", StringComparison.OrdinalIgnoreCase))
-                                    {
-                                        try
-                                        {
-                                            path = Uri.UnescapeDataString(locationUrl.Substring(8));
-                                            path = path.Replace('/', '\\');
-                                        }
-                                        catch { }
-                                    }
-                                }
-                            }
-                            catch { }
-
-                            if (!string.IsNullOrEmpty(path))
-                            {
-                                if (LooksLikeFsPath(path))
-                                    result.Add(path);
-                            }
-
-                            try { if (item != null && Marshal.IsComObject(item)) Marshal.ReleaseComObject(item); } catch { }
-                        }
-
-                        try { if (selected != null && Marshal.IsComObject(selected)) Marshal.ReleaseComObject(selected); } catch { }
-                        try { if (doc != null && Marshal.IsComObject(doc)) Marshal.ReleaseComObject(doc); } catch { }
-                    }
-                    catch { /* ignore this window */ }
-                    finally
-                    {
-                        try { if (w != null && Marshal.IsComObject(w)) Marshal.ReleaseComObject(w); } catch { }
-                    }
-                }
+                // If app is Per-Monitor-V2 aware, many providers already use physical px;
+                // trying both raw and logical covers both worlds.
+                int dpi = GetDpiForWindow(hwnd);
+                if (dpi <= 0) dpi = 96;
+                double scale = 96.0 / dpi;                 // physical -> logical(96)
+                return new System.Windows.Point(pt.X * scale, pt.Y * scale);
             }
-            catch { /* COM not available / denied */ }
-            finally
+            catch
             {
-                try { if (windows != null && Marshal.IsComObject(windows)) Marshal.ReleaseComObject(windows); } catch { }
-                try { if (shell != null && Marshal.IsComObject(shell)) Marshal.ReleaseComObject(shell); } catch { }
+                return new System.Windows.Point(pt.X, pt.Y);
             }
-            return result;
+        }
+
+        private static bool HasAnyPattern(UIA.AutomationElement el, params UIA.AutomationPattern[] patterns)
+        {
+            foreach (var p in patterns)
+            {
+                try
+                {
+                    if (el.TryGetCurrentPattern(p, out _)) return true;
+                }
+                catch { /* ignore */ }
+            }
+            return false;
+        }
+        
+        /// <summary>
+        /// Debug helper: logs the UIA element chain at a point for troubleshooting
+        /// Call this temporarily during testing to see what's under the cursor
+        /// </summary>
+        private void DebugLogUiaChain(POINT pt)
+        {
+            RunOnSta<object?>(() =>
+            {
+                try
+                {
+                    var el = UIA.AutomationElement.FromPoint(new System.Windows.Point(pt.X, pt.Y));
+                    var walker = UIA.TreeWalker.RawViewWalker;
+                    int depth = 0;
+                    var sb = new StringBuilder();
+                    for (var cur = el; cur != null && depth < 20; cur = walker.GetParent(cur), depth++)
+                        sb.Append($" -> {cur.Current.ControlType?.ProgrammaticName}/{cur.Current.ClassName}");
+                    _logger?.LogEvent($"UIA chain at point ({pt.X},{pt.Y}): {sb}", "UIA");
+                }
+                catch (Exception ex)
+                {
+                    _logger?.LogEvent($"Error logging UIA chain: {ex.Message}", "UIA", LogLevel.Error);
+                }
+                return null; // RunOnSta needs a return value
+            });
         }
 
         /// <summary>
-        /// Compute a reasonable "drag source folder" from selected item paths.
+        /// Phase 4: simple, fast title check.
+        /// We treat the active tab as "vault" when the Explorer window title appears to name the vault leaf.
         /// </summary>
-        private string GetSelectionFolderFromPaths(List<string> paths)
+        private bool LooksLikeActiveTabIsVault(string windowTitle)
         {
-            try
+            if (string.IsNullOrEmpty(_vaultLeaf)) return false;
+            if (string.IsNullOrEmpty(windowTitle)) return false;
+
+            // Basic case-insensitive contains (cheap and surprisingly robust for "X and N more tabs")
+            // Optional: add word-ish boundaries to reduce false positives on substrings.
+            var contains = windowTitle.IndexOf(_vaultLeaf, StringComparison.OrdinalIgnoreCase) >= 0;
+
+            // Very light "word-ish" refinement (avoid matching "Vaultish", "MyVaultish"):
+            if (contains)
             {
-                var parents = new List<string>();
-                foreach (var p in paths)
-                {
-                    try
-                    {
-                        if (Directory.Exists(p)) parents.Add(Path.GetFullPath(p).TrimEnd('\\'));
-                        else if (File.Exists(p)) parents.Add(Path.GetDirectoryName(Path.GetFullPath(p)).TrimEnd('\\'));
-                        else parents.Add(Path.GetDirectoryName(p)?.TrimEnd('\\'));
-                    }
-                    catch { }
-                }
-
-                parents.RemoveAll(string.IsNullOrEmpty);
-                parents = new List<string>(new HashSet<string>(parents, StringComparer.OrdinalIgnoreCase));
-
-                if (parents.Count == 0) return null;
-                if (parents.Count == 1) return parents[0];
-
-                // Compute longest common directory prefix
-                var split = new List<string[]>();
-                foreach (var pr in parents) split.Add(pr.Split(new[] { '\\' }, StringSplitOptions.RemoveEmptyEntries));
-                int minLen = int.MaxValue; foreach (var s in split) if (s.Length < minLen) minLen = s.Length;
-
-                int idx = 0;
-                for (; idx < minLen; idx++)
-                {
-                    var seg = split[0][idx];
-                    for (int k = 1; k < split.Count; k++)
-                        if (!string.Equals(split[k][idx], seg, StringComparison.OrdinalIgnoreCase))
-                            goto done;
-                }
-            done:
-                if (idx == 0) return null;
-                var common = string.Join("\\", split[0], 0, idx);
-                if (common.Length == 2 && common[1] == ':') common += "\\";
-                return common;
+                int idx = windowTitle.IndexOf(_vaultLeaf, StringComparison.OrdinalIgnoreCase);
+                bool leftOk  = (idx == 0) || !char.IsLetterOrDigit(windowTitle[idx - 1]);
+                int end = idx + _vaultLeaf.Length;
+                bool rightOk = (end >= windowTitle.Length) || !char.IsLetterOrDigit(windowTitle[end]);
+                return leftOk && rightOk;
             }
-            catch { return null; }
-        }
-
-        private static bool LooksLikeFsPath(string s)
-        {
-            if (string.IsNullOrWhiteSpace(s)) return false;
-            s = s.Trim();
-            if (s.StartsWith(@"\\", StringComparison.Ordinal)) return true; // UNC
-            return s.Length >= 3 && char.IsLetter(s[0]) && s[1] == ':' && (s[2] == '\\' || s[2] == '/');
+            return false;
         }
 
         #endregion
 
-        #region Auth / Policy / Helpers
+        #region Helpers
 
-        private bool IsDragAuthorized()
-        {
-            var elapsed = DateTime.Now - _lastAuthorizationTime;
-            return elapsed.TotalSeconds <= AuthorizationValiditySeconds;
-        }
-
-        private bool IsPathProtected(string path)
-        {
-            if (string.IsNullOrEmpty(path)) return false;
-            try
-            {
-                var vaultPath = _mainWindow.GetSelectedVaultPath();
-                if (string.IsNullOrEmpty(vaultPath)) return false;
-
-                var normalizedPath  = Path.GetFullPath(path).TrimEnd('\\');
-                var normalizedVault = Path.GetFullPath(vaultPath).TrimEnd('\\');
-                return normalizedPath.StartsWith(normalizedVault, StringComparison.OrdinalIgnoreCase);
-            }
-            catch { return false; }
-        }
-
-        private void ShowDragAuthorizationDialog(string sourcePath)
-        {
-            try
-            {
-                var result = DenyDragOperationDialog.ShowDragAuthorizationDialog(sourcePath, _mainWindow);
-                if (result == DragAuthorizationResult.Authorize)
-                    _lastAuthorizationTime = DateTime.Now;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogEvent($"Auth dialog error: {ex.Message}", "ProtectedFolderDragDetector", LogLevel.Error);
-            }
-        }
-
-        private void SendEscapeKey()
+        private static void SendEscapeKey()
         {
             try
             {
@@ -959,64 +821,31 @@ namespace TaktisLiteDLP
             }
             catch (Exception ex)
             {
-                _logger.LogEvent($"Send ESC failed: {ex.Message}", "ProtectedFolderDragDetector", LogLevel.Error);
+                System.Diagnostics.Debug.WriteLine($"SendEscapeKey error: {ex.Message}");
             }
         }
 
-        // Minimal STA runner for COM (Shell.Application) calls
-        private static T RunOnSta<T>(Func<T> func)
+        /// <summary>
+        /// Shows a drag prevention alert using standard MessageBox.
+        /// Maintains compatibility with existing UI patterns in the application.
+        /// </summary>
+        /// <param name="message">Alert message to display</param>
+        private void ShowDragAlert(string message)
         {
-            if (Thread.CurrentThread.GetApartmentState() == ApartmentState.STA)
-                return func();
-
-            var tcs = new TaskCompletionSource<T>();
-            var th = new Thread(() =>
+            try
             {
-                try { tcs.SetResult(func()); }
-                catch (Exception ex) { tcs.SetException(ex); }
-            });
-            th.SetApartmentState(ApartmentState.STA);
-            th.IsBackground = true;
-            th.Start();
-            return tcs.Task.GetAwaiter().GetResult();
-        }
-
-        #endregion
-
-        #region IDisposable
-
-        public void Dispose()
-        {
-            Dispose(true);
-            GC.SuppressFinalize(this);
-        }
-
-        protected virtual void Dispose(bool disposing)
-        {
-            if (_isDisposed) return;
-
-            if (disposing)
-            {
-                try { _holdCts?.Cancel(); _holdCts?.Dispose(); } catch { }
+                MessageBox.Show(
+                    message,
+                    "Drag Operation Blocked",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
             }
-
-            if (_hook != IntPtr.Zero)
+            catch (Exception ex)
             {
-                try
-                {
-                    UnhookWindowsHookEx(_hook);
-                    _hook = IntPtr.Zero;
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogEvent($"Unhook error: {ex.Message}", "ProtectedFolderDragDetector", LogLevel.Error);
-                }
+                _logger?.LogEvent($"Error showing drag alert message: {ex.Message}", 
+                    nameof(ProtectedFolderDragDetector), LogLevel.Error);
             }
-
-            _isDisposed = true;
         }
-
-        ~ProtectedFolderDragDetector() => Dispose(false);
 
         #endregion
     }
