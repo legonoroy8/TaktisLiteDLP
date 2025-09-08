@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -95,10 +96,18 @@ namespace TaktisLiteDLP
         private readonly MainWindow _mainWindow;    // For compatibility with existing integration
         private readonly Logger _logger;
         private readonly string _vaultRoot;         // e.g., "C:\\Vault\\Team"
-        private readonly string _vaultLeaf;         // e.g., "Team"
+        private readonly string _vaultLeaf;         // e.g., "Team" (legacy single folder)
+        
+        // Enhanced multi-folder support
+        private readonly GitLikeBackupManager? _backupManager;          // Reference to backup manager
+        private readonly HashSet<string> _protectedLeafNames;           // Multiple leaf folder names
+        private readonly HashSet<string> _protectedRelativeDirectories; // Relative directory paths
+        private readonly object _protectedFoldersLock = new object();   // Thread safety for folder updates
 
+        // FIX #1: Enhanced delegate reference management to prevent GC issues
         private readonly LowLevelMouseProc _mouseProc;
         private IntPtr _hook = IntPtr.Zero;
+        private GCHandle _mouseProcHandle;  // Keep delegate alive explicitly
 
         private volatile bool _lButtonDown;
         private volatile bool _blockMovesUntilUp;
@@ -118,13 +127,31 @@ namespace TaktisLiteDLP
         /// <summary>
         /// Constructor maintaining compatibility with existing MainWindow integration.
         /// Gets vault path from MainWindow's selected vault path.
+        /// Uses legacy single-folder detection mode.
         /// </summary>
         /// <param name="mainWindow">Main window instance for vault path and UI coordination</param>
         /// <param name="logger">Logger instance for event logging</param>
         public ProtectedFolderDragDetector(MainWindow mainWindow, Logger logger)
+            : this(mainWindow, logger, null)
+        {
+        }
+
+        /// <summary>
+        /// Enhanced constructor with GitLikeBackupManager support for multi-folder detection.
+        /// Enables detection of drags from vault root and all protected subfolders.
+        /// </summary>
+        /// <param name="mainWindow">Main window instance for vault path and UI coordination</param>
+        /// <param name="logger">Logger instance for event logging</param>
+        /// <param name="backupManager">Backup manager for multi-folder detection (null for legacy mode)</param>
+        public ProtectedFolderDragDetector(MainWindow mainWindow, Logger logger, GitLikeBackupManager? backupManager)
         {
             _mainWindow = mainWindow ?? throw new ArgumentNullException(nameof(mainWindow));
             _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+            _backupManager = backupManager;
+
+            // Initialize collections for multi-folder support
+            _protectedLeafNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            _protectedRelativeDirectories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             // Get vault path from MainWindow's selected vault (using proper method)
             var vaultPath = _mainWindow.GetSelectedVaultPath();
@@ -143,15 +170,36 @@ namespace TaktisLiteDLP
                 _vaultLeaf = System.IO.Path.GetFileName(_vaultRoot);
             }
 
+            // FIX #1: Create delegate and pin it in memory to prevent GC collection
             _mouseProc = MouseHookCallback;
+            _mouseProcHandle = GCHandle.Alloc(_mouseProc, GCHandleType.Normal);
+            _logger?.LogEvent($"Mouse proc delegate created and pinned: {_mouseProc.Method.Name}", nameof(ProtectedFolderDragDetector));
 
-            _dragDx = Math.Max(4, GetSystemMetrics(SM_CXDRAG));
-            _dragDy = Math.Max(4, GetSystemMetrics(SM_CYDRAG));
+            _dragDx = Math.Max(10, GetSystemMetrics(SM_CXDRAG));
+            _dragDy = Math.Max(10, GetSystemMetrics(SM_CYDRAG));
 
-            InstallHook();
+            // Setup multi-folder detection if backup manager is available
+            if (_backupManager != null)
+            {
+                SetupBackupManagerIntegration();
+                RefreshProtectedLeafNames();
+                _logger?.LogEvent($"ProtectedFolderDragDetector initialized with multi-folder support for vault: {_vaultRoot}", 
+                    nameof(ProtectedFolderDragDetector));
+            }
+            else
+            {
+                // Legacy mode: add single vault leaf to collections for consistency
+                lock (_protectedFoldersLock)
+                {
+                    _protectedLeafNames.Add(_vaultLeaf);
+                }
+                _logger?.LogEvent($"ProtectedFolderDragDetector initialized in legacy mode for vault: {_vaultRoot} (leaf: {_vaultLeaf})", 
+                    nameof(ProtectedFolderDragDetector));
+            }
 
-            _logger?.LogEvent($"ProtectedFolderDragDetector initialized for vault: {_vaultRoot} (leaf: {_vaultLeaf})", 
-                nameof(ProtectedFolderDragDetector));
+            // FIX #2 & #3: Install hook on UI thread as the very last operation after all initialization
+            // This ensures proper thread context for message routing and all fields are ready
+            InstallHookOnUIThread();
         }
 
         public void Dispose()
@@ -159,15 +207,29 @@ namespace TaktisLiteDLP
             if (_isDisposed) return;
             
             try { 
+                // Unsubscribe from backup manager events
+                if (_backupManager != null)
+                {
+                    _backupManager.FileProtectionChanged -= OnFileProtectionChanged;
+                    _logger?.LogEvent("Backup manager event unsubscribed", nameof(ProtectedFolderDragDetector));
+                }
+                
                 if (_hook != IntPtr.Zero) 
                 {
                     UnhookWindowsHookEx(_hook);
                     _logger?.LogEvent("Drag detection hook uninstalled", nameof(ProtectedFolderDragDetector));
                 }
+                
+                // FIX #1: Free the pinned delegate handle
+                if (_mouseProcHandle.IsAllocated)
+                {
+                    _mouseProcHandle.Free();
+                    _logger?.LogEvent("Mouse proc delegate handle freed", nameof(ProtectedFolderDragDetector));
+                }
             }
             catch (Exception ex) 
             {
-                _logger?.LogEvent($"Error unhooking mouse hook: {ex.Message}", 
+                _logger?.LogEvent($"Error during disposal: {ex.Message}", 
                     nameof(ProtectedFolderDragDetector), LogLevel.Error);
             }
             
@@ -177,42 +239,189 @@ namespace TaktisLiteDLP
 
         #endregion
 
+        #region Multi-Folder Detection Support
+
+        /// <summary>
+        /// Setup integration with GitLikeBackupManager for real-time folder updates
+        /// </summary>
+        private void SetupBackupManagerIntegration()
+        {
+            if (_backupManager == null) return;
+
+            try
+            {
+                // Subscribe to file protection changes to update folder lists dynamically
+                _backupManager.FileProtectionChanged += OnFileProtectionChanged;
+                _logger?.LogEvent("Backup manager integration setup completed", nameof(ProtectedFolderDragDetector));
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Failed to setup backup manager integration: {ex.Message}", 
+                    nameof(ProtectedFolderDragDetector), LogLevel.Error);
+            }
+        }
+
+        /// <summary>
+        /// Handle file protection changes from backup manager
+        /// </summary>
+        private void OnFileProtectionChanged(object sender, FileProtectionEventArgs e)
+        {
+            try
+            {
+                _logger?.LogEvent($"File protection changed - refreshing protected folder lists", 
+                    nameof(ProtectedFolderDragDetector));
+                RefreshProtectedLeafNames();
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error handling file protection change: {ex.Message}", 
+                    nameof(ProtectedFolderDragDetector), LogLevel.Error);
+            }
+        }
+
+        /// <summary>
+        /// Refresh the protected leaf names and relative directories from backup manager
+        /// </summary>
+        private void RefreshProtectedLeafNames()
+        {
+            if (_backupManager == null)
+            {
+                _logger?.LogEvent("Cannot refresh protected folders - no backup manager available", 
+                    nameof(ProtectedFolderDragDetector), LogLevel.Warning);
+                return;
+            }
+
+            try
+            {
+                lock (_protectedFoldersLock)
+                {
+                    // Clear existing data
+                    _protectedLeafNames.Clear();
+                    _protectedRelativeDirectories.Clear();
+
+                    // Get updated data from backup manager
+                    var leafNames = _backupManager.GetProtectedFolderLeafNames();
+                    var relativeDirs = _backupManager.GetProtectedRelativeDirectories();
+
+                    // Update collections
+                    foreach (var leafName in leafNames)
+                    {
+                        _protectedLeafNames.Add(leafName);
+                    }
+
+                    foreach (var relativeDir in relativeDirs)
+                    {
+                        _protectedRelativeDirectories.Add(relativeDir);
+                    }
+
+                    _logger?.LogEvent($"Protected folders refreshed - {_protectedLeafNames.Count} leaf names, {_protectedRelativeDirectories.Count} directories", 
+                        nameof(ProtectedFolderDragDetector));
+                    
+                    if (_logger != null && _protectedLeafNames.Count > 0)
+                    {
+                        var leafList = string.Join(", ", _protectedLeafNames);
+                        _logger.LogEvent($"Protected leaf names: [{leafList}]", nameof(ProtectedFolderDragDetector));
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Failed to refresh protected folder names: {ex.Message}", 
+                    nameof(ProtectedFolderDragDetector), LogLevel.Error);
+            }
+        }
+
+        #endregion
+
         #region Hook
+
+        /// <summary>
+        /// FIX #2: Ensures hook installation happens on UI thread for proper message routing
+        /// Low-level hooks need to be installed on a thread with a message pump (UI thread)
+        /// </summary>
+        private void InstallHookOnUIThread()
+        {
+            try
+            {
+                _logger?.LogEvent($"InstallHookOnUIThread: Current thread - UI: {_mainWindow.Dispatcher.CheckAccess()}, ApartmentState: {Thread.CurrentThread.GetApartmentState()}, ID: {Thread.CurrentThread.ManagedThreadId}", 
+                    nameof(ProtectedFolderDragDetector));
+
+                if (_mainWindow.Dispatcher.CheckAccess())
+                {
+                    // Already on UI thread, install directly
+                    _logger?.LogEvent("Already on UI thread - installing hook directly", nameof(ProtectedFolderDragDetector));
+                    InstallHook();
+                }
+                else
+                {
+                    // Switch to UI thread for hook installation
+                    _logger?.LogEvent("Not on UI thread - dispatching hook installation to UI thread", nameof(ProtectedFolderDragDetector));
+                    _mainWindow.Dispatcher.Invoke(() =>
+                    {
+                        _logger?.LogEvent($"On UI thread after dispatch - Thread ID: {Thread.CurrentThread.ManagedThreadId}, ApartmentState: {Thread.CurrentThread.GetApartmentState()}", 
+                            nameof(ProtectedFolderDragDetector));
+                        InstallHook();
+                    });
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"InstallHookOnUIThread error: {ex.Message} | StackTrace: {ex.StackTrace}", 
+                    nameof(ProtectedFolderDragDetector), LogLevel.Error);
+            }
+        }
 
         private void InstallHook()
         {
             try
             {
+                _logger?.LogEvent($"Starting hook installation - Thread context: UI={_mainWindow.Dispatcher.CheckAccess()}, ApartmentState={Thread.CurrentThread.GetApartmentState()}, ID={Thread.CurrentThread.ManagedThreadId}", 
+                    nameof(ProtectedFolderDragDetector));
+                
                 using var cur = Process.GetCurrentProcess();
                 using var mod = cur.MainModule;
                 var hMod = GetModuleHandle(mod?.ModuleName);
+                
+                _logger?.LogEvent($"Module handle obtained: {hMod} (module: {mod?.ModuleName})", 
+                    nameof(ProtectedFolderDragDetector));
+                
                 _hook = SetWindowsHookEx(WH_MOUSE_LL, _mouseProc, hMod, 0);
 
                 if (_hook == IntPtr.Zero)
                 {
-                    _logger?.LogEvent("Failed to install mouse hook for drag detection", 
+                    var errorCode = System.Runtime.InteropServices.Marshal.GetLastWin32Error();
+                    _logger?.LogEvent($"Failed to install mouse hook for drag detection. Error code: {errorCode}", 
                         nameof(ProtectedFolderDragDetector), LogLevel.Error);
                 }
                 else
                 {
-                    _logger?.LogEvent("Drag detection hook installed successfully", 
+                    _logger?.LogEvent($"Drag detection hook installed successfully. Hook handle: {_hook}", 
+                        nameof(ProtectedFolderDragDetector));
+                    _logger?.LogEvent($"Hook installation state - _isDisposed: {_isDisposed}, _mouseProc != null: {_mouseProc != null}, Thread UI: {_mainWindow.Dispatcher.CheckAccess()}", 
                         nameof(ProtectedFolderDragDetector));
                 }
             }
             catch (Exception ex)
             {
-                _logger?.LogEvent($"InstallHook error: {ex.Message}", 
+                _logger?.LogEvent($"InstallHook error: {ex.Message} | StackTrace: {ex.StackTrace}", 
                     nameof(ProtectedFolderDragDetector), LogLevel.Error);
             }
         }
 
         private IntPtr MouseHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
         {
-            if (nCode < 0 || _isDisposed) return CallNextHookEx(_hook, nCode, wParam, lParam);
+            // FIX #1: Add debug logging to verify callback is being invoked
+            if (nCode < 0 || _isDisposed) 
+            {
+                if (nCode < 0) _logger?.LogEvent($"MouseHookCallback: nCode < 0 ({nCode}), passing through", nameof(ProtectedFolderDragDetector));
+                if (_isDisposed) _logger?.LogEvent("MouseHookCallback: Instance disposed, passing through", nameof(ProtectedFolderDragDetector));
+                return CallNextHookEx(_hook, nCode, wParam, lParam);
+            }
 
             try
             {
                 int msg = wParam.ToInt32();
+                _logger?.LogEvent($"MouseHookCallback: Received message {msg} (nCode={nCode})", nameof(ProtectedFolderDragDetector));
 
                 if (msg == WM_LBUTTONDOWN)
                 {
@@ -246,24 +455,24 @@ namespace TaktisLiteDLP
                             {
                                 // Debug alert: Phase 1 drag intent detected
                                 // COMMENTED OUT during testing to avoid foreground flips that invalidate UIA checks
-                                // _mainWindow.Dispatcher.BeginInvoke(new Action(() =>
-                                // {
-                                //     try
-                                //     {
-                                //         MessageBox.Show($"🎯 DRAG INTENT DETECTED\n" +
-                                //             $"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n" +
-                                //             $"📍 Start Position: ({_downPt.X}, {_downPt.Y})\n" +
-                                //             $"📐 Movement Delta: dx={dx}, dy={dy}\n" +
-                                //             $"🎚️ Drag Threshold: {_dragDx}x{_dragDy}\n" +
-                                //             $"\n🔍 PRELIMINARY UIA CHECK:\n" +
-                                //             $"   • Mouse-down hit test: {(_clickedOnItem ? "✅ On item (file drag likely)" : "❓ Not on item (will re-check)")}\n" +
-                                //             $"\n⚡ NEXT STEP: Starting decision process...\n" +
-                                //             $"   Will anchor UIA detection to Explorer window and\n" +
-                                //             $"   perform comprehensive item detection.", 
-                                //             "🎯 Phase 1: Drag Intent Detected", MessageBoxButton.OK, MessageBoxImage.Information);
-                                //     }
-                                //     catch { /* ignore alert errors */ }
-                                // }));
+                                 _mainWindow.Dispatcher.BeginInvoke(new Action(() =>
+                                 {
+                                     try
+                                     {
+                                         MessageBox.Show($"🎯 DRAG INTENT DETECTED\n" +
+                                             $"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n" +
+                                             $"📍 Start Position: ({_downPt.X}, {_downPt.Y})\n" +
+                                             $"📐 Movement Delta: dx={dx}, dy={dy}\n" +
+                                             $"🎚️ Drag Threshold: {_dragDx}x{_dragDy}\n" +
+                                             $"\n🔍 PRELIMINARY UIA CHECK:\n" +
+                                             $"   • Mouse-down hit test: {(_clickedOnItem ? "✅ On item (file drag likely)" : "❓ Not on item (will re-check)")}\n" +
+                                             $"\n⚡ NEXT STEP: Starting decision process...\n" +
+                                             $"   Will anchor UIA detection to Explorer window and\n" +
+                                             $"   perform comprehensive item detection.", 
+                                             "🎯 Phase 1: Drag Intent Detected", MessageBoxButton.OK, MessageBoxImage.Information);
+                                     }
+                                     catch { /* ignore alert errors */ }
+                                 }));
                                 
                                 StartDecision();
                             }
@@ -783,28 +992,74 @@ namespace TaktisLiteDLP
         }
 
         /// <summary>
-        /// Phase 4: simple, fast title check.
-        /// We treat the active tab as "vault" when the Explorer window title appears to name the vault leaf.
+        /// Phase 4: Enhanced multi-folder title check.
+        /// We treat the active tab as "vault" when the Explorer window title contains any protected folder leaf name.
+        /// Supports both legacy single-folder mode and enhanced multi-folder detection.
         /// </summary>
         private bool LooksLikeActiveTabIsVault(string windowTitle)
+        {
+            if (string.IsNullOrEmpty(windowTitle)) return false;
+
+            // Fallback to legacy single folder check if no backup manager
+            if (_backupManager == null)
+            {
+                return LegacyVaultTabCheck(windowTitle);
+            }
+
+            // Enhanced multi-folder check
+            lock (_protectedFoldersLock)
+            {
+                if (_protectedLeafNames.Count == 0)
+                {
+                    _logger?.LogEvent("No protected leaf names available for title check", nameof(ProtectedFolderDragDetector), LogLevel.Warning);
+                    return LegacyVaultTabCheck(windowTitle); // Fallback to legacy
+                }
+
+                // Check against all protected leaf names
+                foreach (string leafName in _protectedLeafNames)
+                {
+                    if (TitleContainsLeafName(windowTitle, leafName))
+                    {
+                        _logger?.LogEvent($"Window title '{windowTitle}' matches protected leaf '{leafName}'", nameof(ProtectedFolderDragDetector));
+                        return true;
+                    }
+                }
+            }
+
+            _logger?.LogEvent($"Window title '{windowTitle}' does not match any protected folders", nameof(ProtectedFolderDragDetector));
+            return false;
+        }
+
+        /// <summary>
+        /// Legacy single-folder vault tab check for backward compatibility
+        /// </summary>
+        private bool LegacyVaultTabCheck(string windowTitle)
         {
             if (string.IsNullOrEmpty(_vaultLeaf)) return false;
             if (string.IsNullOrEmpty(windowTitle)) return false;
 
-            // Basic case-insensitive contains (cheap and surprisingly robust for "X and N more tabs")
-            // Optional: add word-ish boundaries to reduce false positives on substrings.
-            var contains = windowTitle.IndexOf(_vaultLeaf, StringComparison.OrdinalIgnoreCase) >= 0;
+            return TitleContainsLeafName(windowTitle, _vaultLeaf);
+        }
 
-            // Very light "word-ish" refinement (avoid matching "Vaultish", "MyVaultish"):
-            if (contains)
-            {
-                int idx = windowTitle.IndexOf(_vaultLeaf, StringComparison.OrdinalIgnoreCase);
-                bool leftOk  = (idx == 0) || !char.IsLetterOrDigit(windowTitle[idx - 1]);
-                int end = idx + _vaultLeaf.Length;
-                bool rightOk = (end >= windowTitle.Length) || !char.IsLetterOrDigit(windowTitle[end]);
-                return leftOk && rightOk;
-            }
-            return false;
+        /// <summary>
+        /// Enhanced word boundary check for leaf name in window title
+        /// Handles various Explorer title formats and reduces false positives
+        /// </summary>
+        private bool TitleContainsLeafName(string windowTitle, string leafName)
+        {
+            if (string.IsNullOrEmpty(windowTitle) || string.IsNullOrEmpty(leafName)) return false;
+
+            // Basic case-insensitive contains check
+            int idx = windowTitle.IndexOf(leafName, StringComparison.OrdinalIgnoreCase);
+            if (idx < 0) return false;
+
+            // Enhanced word boundary refinement to avoid matching substrings
+            // (e.g., avoid matching "Team" in "Teamwork" or "MyTeam")
+            bool leftOk = (idx == 0) || !char.IsLetterOrDigit(windowTitle[idx - 1]);
+            int end = idx + leafName.Length;
+            bool rightOk = (end >= windowTitle.Length) || !char.IsLetterOrDigit(windowTitle[end]);
+
+            return leftOk && rightOk;
         }
 
         #endregion

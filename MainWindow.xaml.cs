@@ -1169,6 +1169,7 @@ namespace TaktisLiteDLP
         /// <summary>
         /// Start drag and drop detection monitoring
         /// Phase 3: Prevents unauthorized drag operations from protected folders
+        /// Supports both legacy single-folder mode and enhanced multi-folder detection
         /// </summary>
         private void StartDragDetector()
         {
@@ -1177,8 +1178,19 @@ namespace TaktisLiteDLP
                 // Create a dedicated logger for drag detector
                 var dragLogger = new Logger("drag_detector_debug.log");
                 
-                _dragDetector = new ProtectedFolderDragDetector(this, dragLogger);
-                _logger?.LogEvent($"Drag and drop detection started successfully. Log: {dragLogger.GetLogFilePath()}", "MainWindow");
+                // Check if backup manager is available from file operation detector
+                GitLikeBackupManager? backupManager = null;
+                if (_fileOperationDetector?.BackupManager != null)
+                {
+                    backupManager = _fileOperationDetector.BackupManager;
+                    _logger?.LogEvent("Using backup manager for multi-folder drag detection", "MainWindow");
+                }
+                
+                // Initialize drag detector with or without backup manager
+                _dragDetector = new ProtectedFolderDragDetector(this, dragLogger, backupManager);
+                
+                var modeDescription = backupManager != null ? "multi-folder detection" : "legacy single-folder mode";
+                _logger?.LogEvent($"Drag and drop detection started successfully with {modeDescription}. Log: {dragLogger.GetLogFilePath()}", "MainWindow");
             }
             catch (Exception ex)
             {
@@ -1764,12 +1776,22 @@ namespace TaktisLiteDLP
                 {
                     _logger?.LogEvent("Unified file operation detector started successfully (no dialog)", "MainWindow");
                     
-                    // IMPORTANT: Inject the backup manager from FileSystemOperationDetector into ClipboardWatcher
-                    // This ensures ClipboardWatcher uses the same GitLikeBackupManager instance that has the populated protected files list
+                    // IMPORTANT: Inject the backup manager from FileSystemOperationDetector into ClipboardWatcher and DragDetector
+                    // This ensures both components use the same GitLikeBackupManager instance that has the populated protected files list
                     if (_clipboardWatcher != null && _fileOperationDetector != null)
                     {
                         _clipboardWatcher.SetBackupManager(_fileOperationDetector.BackupManager);
                         _logger?.LogEvent("GitLikeBackupManager injected into ClipboardWatcher for filename-based protection (no dialog)", "MainWindow");
+                    }
+                    
+                    // Upgrade drag detector to multi-folder mode if it exists
+                    if (_dragDetector != null && _fileOperationDetector != null)
+                    {
+                        // Dispose old drag detector and create new one with backup manager
+                        _dragDetector.Dispose();
+                        var dragLogger = new Logger("drag_detector_debug.log");
+                        _dragDetector = new ProtectedFolderDragDetector(this, dragLogger, _fileOperationDetector.BackupManager);
+                        _logger?.LogEvent("ProtectedFolderDragDetector upgraded to multi-folder mode (no dialog)", "MainWindow");
                     }
                 }
                 else
@@ -1834,12 +1856,22 @@ namespace TaktisLiteDLP
                     _lastConfiguredVaultPath = vaultPath;
                     _vaultConfigurationCompleted = true;
                     
-                    // IMPORTANT: Inject the backup manager from FileSystemOperationDetector into ClipboardWatcher
-                    // This ensures ClipboardWatcher uses the same GitLikeBackupManager instance that has the populated protected files list
+                    // IMPORTANT: Inject the backup manager from FileSystemOperationDetector into ClipboardWatcher and DragDetector
+                    // This ensures both components use the same GitLikeBackupManager instance that has the populated protected files list
                     if (_clipboardWatcher != null && _fileOperationDetector != null)
                     {
                         _clipboardWatcher.SetBackupManager(_fileOperationDetector.BackupManager);
                         _logger?.LogEvent("GitLikeBackupManager injected into ClipboardWatcher for filename-based protection", "MainWindow");
+                    }
+                    
+                    // Upgrade drag detector to multi-folder mode if it exists
+                    if (_dragDetector != null && _fileOperationDetector != null)
+                    {
+                        // Dispose old drag detector and create new one with backup manager
+                        _dragDetector.Dispose();
+                        var dragLogger = new Logger("drag_detector_debug.log");
+                        _dragDetector = new ProtectedFolderDragDetector(this, dragLogger, _fileOperationDetector.BackupManager);
+                        _logger?.LogEvent("ProtectedFolderDragDetector upgraded to multi-folder mode", "MainWindow");
                     }
                     
                     // Complete the progress dialog
