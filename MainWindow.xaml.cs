@@ -1175,9 +1175,6 @@ namespace TaktisLiteDLP
         {
             try
             {
-                // Create a dedicated logger for drag detector
-                var dragLogger = new Logger("drag_detector_debug.log");
-                
                 // Check if backup manager is available from file operation detector
                 GitLikeBackupManager? backupManager = null;
                 if (_fileOperationDetector?.BackupManager != null)
@@ -1186,11 +1183,11 @@ namespace TaktisLiteDLP
                     _logger?.LogEvent("Using backup manager for multi-folder drag detection", "MainWindow");
                 }
                 
-                // Initialize drag detector with or without backup manager
-                _dragDetector = new ProtectedFolderDragDetector(this, dragLogger, backupManager);
+                // Initialize drag detector with main logger
+                _dragDetector = new ProtectedFolderDragDetector(this, _logger, backupManager);
                 
                 var modeDescription = backupManager != null ? "multi-folder detection" : "legacy single-folder mode";
-                _logger?.LogEvent($"Drag and drop detection started successfully with {modeDescription}. Log: {dragLogger.GetLogFilePath()}", "MainWindow");
+                _logger?.LogEvent($"Drag and drop detection started successfully with {modeDescription}", "MainWindow");
             }
             catch (Exception ex)
             {
@@ -1789,8 +1786,7 @@ namespace TaktisLiteDLP
                     {
                         // Dispose old drag detector and create new one with backup manager
                         _dragDetector.Dispose();
-                        var dragLogger = new Logger("drag_detector_debug.log");
-                        _dragDetector = new ProtectedFolderDragDetector(this, dragLogger, _fileOperationDetector.BackupManager);
+                        _dragDetector = new ProtectedFolderDragDetector(this, _logger, _fileOperationDetector.BackupManager);
                         _logger?.LogEvent("ProtectedFolderDragDetector upgraded to multi-folder mode (no dialog)", "MainWindow");
                     }
                 }
@@ -1869,8 +1865,7 @@ namespace TaktisLiteDLP
                     {
                         // Dispose old drag detector and create new one with backup manager
                         _dragDetector.Dispose();
-                        var dragLogger = new Logger("drag_detector_debug.log");
-                        _dragDetector = new ProtectedFolderDragDetector(this, dragLogger, _fileOperationDetector.BackupManager);
+                        _dragDetector = new ProtectedFolderDragDetector(this, _logger, _fileOperationDetector.BackupManager);
                         _logger?.LogEvent("ProtectedFolderDragDetector upgraded to multi-folder mode", "MainWindow");
                     }
                     

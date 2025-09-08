@@ -453,26 +453,25 @@ namespace TaktisLiteDLP
                         {
                             if (Interlocked.Exchange(ref _decisionOnce, 1) == 0)
                             {
-                                // Debug alert: Phase 1 drag intent detected
-                                // COMMENTED OUT during testing to avoid foreground flips that invalidate UIA checks
-                                 _mainWindow.Dispatcher.BeginInvoke(new Action(() =>
-                                 {
-                                     try
-                                     {
-                                         MessageBox.Show($"🎯 DRAG INTENT DETECTED\n" +
-                                             $"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n" +
-                                             $"📍 Start Position: ({_downPt.X}, {_downPt.Y})\n" +
-                                             $"📐 Movement Delta: dx={dx}, dy={dy}\n" +
-                                             $"🎚️ Drag Threshold: {_dragDx}x{_dragDy}\n" +
-                                             $"\n🔍 PRELIMINARY UIA CHECK:\n" +
-                                             $"   • Mouse-down hit test: {(_clickedOnItem ? "✅ On item (file drag likely)" : "❓ Not on item (will re-check)")}\n" +
-                                             $"\n⚡ NEXT STEP: Starting decision process...\n" +
-                                             $"   Will anchor UIA detection to Explorer window and\n" +
-                                             $"   perform comprehensive item detection.", 
-                                             "🎯 Phase 1: Drag Intent Detected", MessageBoxButton.OK, MessageBoxImage.Information);
-                                     }
-                                     catch { /* ignore alert errors */ }
-                                 }));
+                                // Debug alert: Phase 1 drag intent detected - COMMENTED OUT for silent operation
+                                // _mainWindow.Dispatcher.BeginInvoke(new Action(() =>
+                                // {
+                                //     try
+                                //     {
+                                //         MessageBox.Show($"🎯 DRAG INTENT DETECTED\n" +
+                                //             $"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n" +
+                                //             $"📍 Start Position: ({_downPt.X}, {_downPt.Y})\n" +
+                                //             $"📐 Movement Delta: dx={dx}, dy={dy}\n" +
+                                //             $"🎚️ Drag Threshold: {_dragDx}x{_dragDy}\n" +
+                                //             $"\n🔍 PRELIMINARY UIA CHECK:\n" +
+                                //             $"   • Mouse-down hit test: {(_clickedOnItem ? "✅ On item (file drag likely)" : "❓ Not on item (will re-check)")}\n" +
+                                //             $"\n⚡ NEXT STEP: Starting decision process...\n" +
+                                //             $"   Will anchor UIA detection to Explorer window and\n" +
+                                //             $"   perform comprehensive item detection.", 
+                                //             "🎯 Phase 1: Drag Intent Detected", MessageBoxButton.OK, MessageBoxImage.Information);
+                                //     }
+                                //     catch { /* ignore alert errors */ }
+                                // }));
                                 
                                 StartDecision();
                             }
@@ -520,30 +519,30 @@ namespace TaktisLiteDLP
                         // still not on an item → treat as lasso/empty
                         _logger?.LogEvent("Mouse down not on item - ignoring drag", nameof(ProtectedFolderDragDetector));
                         
-                        // Debug alert: Lasso/empty drag detected
-                        _mainWindow.Dispatcher.BeginInvoke(new Action(() =>
-                        {
-                            try
-                            {
-                                var dpi = GetDpiForWindow(hwnd);
-                                var logicalPt = ToLogicalForUia(hwnd, _downPt);
-                                MessageBox.Show($"🚫 LASSO/EMPTY DRAG DETECTED\n" +
-                                    $"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n" +
-                                    $"📍 Physical coords: ({_downPt.X}, {_downPt.Y})\n" +
-                                    $"📍 Logical coords: ({logicalPt.X:F1}, {logicalPt.Y:F1})\n" +
-                                    $"🖥️ Explorer HWND: 0x{hwnd.ToInt64():X}\n" +
-                                    $"📊 Window DPI: {dpi}\n" +
-                                    $"\n🔍 UIA DETECTION RESULTS:\n" +
-                                    $"   • Initial mouse-down test: {(_clickedOnItem ? "✅ On item" : "❌ Not on item")}\n" +
-                                    $"   • Anchored re-check (both coords): ❌ Not on item\n" +
-                                    $"   • Final result: LASSO/EMPTY DRAG\n" +
-                                    $"\n⚡ OPERATION: ✅ ALLOW (not blocking)\n" +
-                                    $"   This appears to be a lasso selection or empty area drag.\n" +
-                                    $"   No files are being dragged, so operation is permitted.", 
-                                    "🔍 UIA Detection: Lasso/Empty Drag", MessageBoxButton.OK, MessageBoxImage.Information);
-                            }
-                            catch { /* ignore alert errors */ }
-                        }));
+                        // Debug alert: Lasso/empty drag detected - COMMENTED OUT for silent operation
+                        // _mainWindow.Dispatcher.BeginInvoke(new Action(() =>
+                        // {
+                        //     try
+                        //     {
+                        //         var dpi = GetDpiForWindow(hwnd);
+                        //         var logicalPt = ToLogicalForUia(hwnd, _downPt);
+                        //         MessageBox.Show($"🚫 LASSO/EMPTY DRAG DETECTED\n" +
+                        //             $"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n" +
+                        //             $"📍 Physical coords: ({_downPt.X}, {_downPt.Y})\n" +
+                        //             $"📍 Logical coords: ({logicalPt.X:F1}, {logicalPt.Y:F1})\n" +
+                        //             $"🖥️ Explorer HWND: 0x{hwnd.ToInt64():X}\n" +
+                        //             $"📊 Window DPI: {dpi}\n" +
+                        //             $"\n🔍 UIA DETECTION RESULTS:\n" +
+                        //             $"   • Initial mouse-down test: {(_clickedOnItem ? "✅ On item" : "❌ Not on item")}\n" +
+                        //             $"   • Anchored re-check (both coords): ❌ Not on item\n" +
+                        //             $"   • Final result: LASSO/EMPTY DRAG\n" +
+                        //             $"\n⚡ OPERATION: ✅ ALLOW (not blocking)\n" +
+                        //             $"   This appears to be a lasso selection or empty area drag.\n" +
+                        //             $"   No files are being dragged, so operation is permitted.", 
+                        //             "🔍 UIA Detection: Lasso/Empty Drag", MessageBoxButton.OK, MessageBoxImage.Information);
+                        //     }
+                        //     catch { /* ignore alert errors */ }
+                        // }));
                         
                         return;
                     }
@@ -557,32 +556,32 @@ namespace TaktisLiteDLP
                     _logger?.LogEvent($"Active tab '{title}' does not match vault leaf '{_vaultLeaf}' - allowing drag", 
                         nameof(ProtectedFolderDragDetector));
                     
-                    // Debug alert: Valid drag (not from protected folder)
-                    _mainWindow.Dispatcher.BeginInvoke(new Action(() =>
-                    {
-                        try
-                        {
-                            var dpi = GetDpiForWindow(hwnd);
-                            var logicalPt = ToLogicalForUia(hwnd, _downPt);
-                            MessageBox.Show($"✅ VALID FILE DRAG DETECTED\n" +
-                                $"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n" +
-                                $"📍 Physical coords: ({_downPt.X}, {_downPt.Y})\n" +
-                                $"📍 Logical coords: ({logicalPt.X:F1}, {logicalPt.Y:F1})\n" +
-                                $"🖥️ Explorer Window: '{title}'\n" +
-                                $"🗂️ Protected Vault: '{_vaultLeaf}'\n" +
-                                $"📊 Window DPI: {dpi}\n" +
-                                $"\n🔍 UIA DETECTION RESULTS:\n" +
-                                $"   • Initial test: {(_clickedOnItem ? "✅ On item" : "❌ Not on item → ✅ Upgraded on re-check")}\n" +
-                                $"   • Multi-coord detection: ✅ FILE ITEM DETECTED\n" +
-                                $"\n🛡️ PROTECTION CHECK:\n" +
-                                $"   • Is protected tab: {(isVaultTab ? "🔒 YES" : "🔓 NO")}\n" +
-                                $"   • Tab matches vault: {(isVaultTab ? "⚠️ MATCH" : "✅ NO MATCH")}\n" +
-                                $"\n⚡ OPERATION: ✅ ALLOW (not from protected folder)\n" +
-                                $"   File drag detected but source is not protected.", 
-                                "🔍 UIA Detection: Valid File Drag", MessageBoxButton.OK, MessageBoxImage.Information);
-                        }
-                        catch { /* ignore alert errors */ }
-                    }));
+                    // Debug alert: Valid drag (not from protected folder) - COMMENTED OUT for silent operation
+                    // _mainWindow.Dispatcher.BeginInvoke(new Action(() =>
+                    // {
+                    //     try
+                    //     {
+                    //         var dpi = GetDpiForWindow(hwnd);
+                    //         var logicalPt = ToLogicalForUia(hwnd, _downPt);
+                    //         MessageBox.Show($"✅ VALID FILE DRAG DETECTED\n" +
+                    //             $"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n" +
+                    //             $"📍 Physical coords: ({_downPt.X}, {_downPt.Y})\n" +
+                    //             $"📍 Logical coords: ({logicalPt.X:F1}, {logicalPt.Y:F1})\n" +
+                    //             $"🖥️ Explorer Window: '{title}'\n" +
+                    //             $"🗂️ Protected Vault: '{_vaultLeaf}'\n" +
+                    //             $"📊 Window DPI: {dpi}\n" +
+                    //             $"\n🔍 UIA DETECTION RESULTS:\n" +
+                    //             $"   • Initial test: {(_clickedOnItem ? "✅ On item" : "❌ Not on item → ✅ Upgraded on re-check")}\n" +
+                    //             $"   • Multi-coord detection: ✅ FILE ITEM DETECTED\n" +
+                    //             $"\n🛡️ PROTECTION CHECK:\n" +
+                    //             $"   • Is protected tab: {(isVaultTab ? "🔒 YES" : "🔓 NO")}\n" +
+                    //             $"   • Tab matches vault: {(isVaultTab ? "⚠️ MATCH" : "✅ NO MATCH")}\n" +
+                    //             $"\n⚡ OPERATION: ✅ ALLOW (not from protected folder)\n" +
+                    //             $"   File drag detected but source is not protected.", 
+                    //             "🔍 UIA Detection: Valid File Drag", MessageBoxButton.OK, MessageBoxImage.Information);
+                    //     }
+                    //     catch { /* ignore alert errors */ }
+                    // }));
                     
                     return;
                 }
@@ -593,33 +592,18 @@ namespace TaktisLiteDLP
                 _logger?.LogEvent($"Blocked drag from protected tab (title='{title}', vault='{_vaultLeaf}')", 
                     nameof(ProtectedFolderDragDetector), LogLevel.Warning);
                 
-                // Debug alert: Protected drag detected - will be blocked
+                // Show DenyDragOperationDialog for protected drag operations
                 _mainWindow.Dispatcher.BeginInvoke(new Action(() =>
                 {
                     try
                     {
-                        var dpi = GetDpiForWindow(hwnd);
-                        var logicalPt = ToLogicalForUia(hwnd, _downPt);
-                        MessageBox.Show($"🚨 PROTECTED FILE DRAG BLOCKED\n" +
-                            $"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n" +
-                            $"📍 Physical coords: ({_downPt.X}, {_downPt.Y})\n" +
-                            $"📍 Logical coords: ({logicalPt.X:F1}, {logicalPt.Y:F1})\n" +
-                            $"🖥️ Explorer Window: '{title}'\n" +
-                            $"🗂️ Protected Vault: '{_vaultLeaf}'\n" +
-                            $"📊 Window DPI: {dpi}\n" +
-                            $"\n🔍 UIA DETECTION RESULTS:\n" +
-                            $"   • Initial test: {(_clickedOnItem ? "✅ On item" : "❌ Not on item → ✅ Upgraded on re-check")}\n" +
-                            $"   • Multi-coord detection: ✅ FILE ITEM DETECTED\n" +
-                            $"\n🛡️ PROTECTION CHECK:\n" +
-                            $"   • Is protected tab: 🔒 YES\n" +
-                            $"   • Tab matches vault: ⚠️ MATCH CONFIRMED\n" +
-                            $"   • Security policy: 🚫 BLOCK DRAG\n" +
-                            $"\n⚡ OPERATION: 🛑 BLOCKED (from protected folder)\n" +
-                            $"   File drag from protected folder has been cancelled.\n" +
-                            $"   ESC key sent to interrupt the drag operation.", 
-                            "🛡️ Security: Protected Drag Blocked", MessageBoxButton.OK, MessageBoxImage.Warning);
+                        DenyDragOperationDialog.ShowDragAuthorizationDialog(_vaultRoot, _mainWindow);
                     }
-                    catch { /* ignore alert errors */ }
+                    catch (Exception ex)
+                    {
+                        _logger?.LogEvent($"Error showing DenyDragOperationDialog: {ex.Message}", 
+                            nameof(ProtectedFolderDragDetector), LogLevel.Error);
+                    }
                 }));
             }
             catch (Exception ex)
