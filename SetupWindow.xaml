@@ -790,6 +790,99 @@
                     </StackPanel>
                 </Border>
                 
+                <!-- Page 7: Restart Required -->
+                <Border Name="Page7" CornerRadius="15" Padding="45" Visibility="Collapsed">
+                    <Border.Background>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                            <GradientStop Color="#FFFEF8E6" Offset="0"/>
+                            <GradientStop Color="#FFFFEEC6" Offset="1"/>
+                        </LinearGradientBrush>
+                    </Border.Background>
+                    <Border.Effect>
+                        <DropShadowEffect Color="#FFFF9800" Opacity="0.15" ShadowDepth="2" BlurRadius="8"/>
+                    </Border.Effect>
+                    
+                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <TextBlock Text="🔄" FontSize="60" HorizontalAlignment="Center" Margin="0,0,0,30"/>
+                        <TextBlock Text="Setup Complete - Restart Required" 
+                                   FontSize="28" 
+                                   FontFamily="Segoe UI Light"
+                                   Foreground="#FFFF6F00" 
+                                   FontWeight="Light"
+                                   HorizontalAlignment="Center"
+                                   Margin="0,0,0,25" />
+                        
+                        <!-- Important Notice -->
+                        <Border CornerRadius="15" Background="#FFFEF8E6" Padding="25,20" Margin="0,0,0,25" 
+                                BorderBrush="#FFFF9800" BorderThickness="2" MaxWidth="650">
+                            <Border.Effect>
+                                <DropShadowEffect Color="#FFFF9800" Opacity="0.2" ShadowDepth="2" BlurRadius="5"/>
+                            </Border.Effect>
+                            <StackPanel>
+                                <TextBlock Text="⚠️ RESTART REQUIRED FOR FULL PROTECTION" 
+                                           FontSize="18" FontWeight="Bold" Foreground="#FFFF6F00" 
+                                           HorizontalAlignment="Center" Margin="0,0,0,15"/>
+                                
+                                <TextBlock Text="To ensure Taktis Lite DLP protection functions completely, you must restart your device now."
+                                           FontSize="15" Foreground="#FF8A5A00" 
+                                           HorizontalAlignment="Center" TextAlignment="Center"
+                                           FontWeight="Medium" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                                
+                                <TextBlock Text="Some advanced protection features require system-level access that becomes fully active only after a restart."
+                                           FontSize="13" Foreground="#FF8A5A00" 
+                                           HorizontalAlignment="Center" TextAlignment="Center"
+                                           FontWeight="Normal" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </Border>
+                        
+                        <!-- Instructions -->
+                        <StackPanel MaxWidth="600" Margin="0,0,0,20">
+                            <TextBlock Text="Please follow these steps:" 
+                                       FontSize="16" FontWeight="SemiBold" Foreground="#FF2C5F5F" 
+                                       HorizontalAlignment="Center" Margin="0,0,0,15"/>
+                            
+                            <Border CornerRadius="10" Background="#FFF8FEFE" Padding="20,15" Margin="0,0,0,10">
+                                <Border.Effect>
+                                    <DropShadowEffect Color="#FF008080" Opacity="0.1" ShadowDepth="1" BlurRadius="3"/>
+                                </Border.Effect>
+                                <StackPanel>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                        <TextBlock Text="1️⃣" FontSize="16" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                        <TextBlock Text="Save all your work and close applications" 
+                                                   FontSize="14" FontWeight="SemiBold" Foreground="#FF2C5F5F" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                            
+                            <Border CornerRadius="10" Background="#FFF8FEFE" Padding="20,15" Margin="0,0,0,10">
+                                <Border.Effect>
+                                    <DropShadowEffect Color="#FF008080" Opacity="0.1" ShadowDepth="1" BlurRadius="3"/>
+                                </Border.Effect>
+                                <StackPanel>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                        <TextBlock Text="2️⃣" FontSize="16" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                        <TextBlock Text="Restart your computer immediately" 
+                                                   FontSize="14" FontWeight="SemiBold" Foreground="#FF2C5F5F" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                            
+                            <Border CornerRadius="10" Background="#FFF8FEFE" Padding="20,15">
+                                <Border.Effect>
+                                    <DropShadowEffect Color="#FF008080" Opacity="0.1" ShadowDepth="1" BlurRadius="3"/>
+                                </Border.Effect>
+                                <StackPanel>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                        <TextBlock Text="3️⃣" FontSize="16" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                        <TextBlock Text="After restart, Taktis Lite DLP will be fully functional" 
+                                                   FontSize="14" FontWeight="SemiBold" Foreground="#FF2C5F5F" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+                
             </Grid>
             
             <!-- Footer with Navigation Controls -->
@@ -842,6 +935,7 @@
                     <Border Name="PageIndicator4" Width="12" Height="12" CornerRadius="6" Background="#FFCCCCCC" Margin="5"/>
                     <Border Name="PageIndicator5" Width="12" Height="12" CornerRadius="6" Background="#FFCCCCCC" Margin="5"/>
                     <Border Name="PageIndicator6" Width="12" Height="12" CornerRadius="6" Background="#FFCCCCCC" Margin="5"/>
+                    <Border Name="PageIndicator7" Width="12" Height="12" CornerRadius="6" Background="#FFCCCCCC" Margin="5"/>
                 </StackPanel>
                 
                 <!-- Next Button -->

@@ -11,7 +11,7 @@ namespace TaktisLiteDLP
     public partial class SetupWindow : Window
     {
         private int _currentPage = 1;
-        private const int TotalPages = 6;
+        private const int TotalPages = 7;
 
         public SetupWindow()
         {
@@ -54,10 +54,15 @@ namespace TaktisLiteDLP
                 _currentPage++;
                 UpdateCarousel();
             }
+            else if (_currentPage == 6)
+            {
+                // Page 6: Create password, then move to Page 7
+                CreatePassword_Click(sender, e); 
+            }
             else
             {
-                // Final page action (e.g., finish setup)
-                CreatePassword_Click(sender, e); 
+                // Page 7: Final action - finish setup
+                FinishSetup();
             }
         }
 
@@ -79,6 +84,7 @@ namespace TaktisLiteDLP
             Page4.Visibility = Visibility.Collapsed;
             Page5.Visibility = Visibility.Collapsed;
             Page6.Visibility = Visibility.Collapsed;
+            Page7.Visibility = Visibility.Collapsed;
 
             // Show the current page
             switch (_currentPage)
@@ -89,6 +95,7 @@ namespace TaktisLiteDLP
                 case 4: Page4.Visibility = Visibility.Visible; break;
                 case 5: Page5.Visibility = Visibility.Visible; break;
                 case 6: Page6.Visibility = Visibility.Visible; break;
+                case 7: Page7.Visibility = Visibility.Visible; break;
             }
 
             // Update button states
@@ -105,10 +112,16 @@ namespace TaktisLiteDLP
                 SerialCodeErrorMessage.Visibility = Visibility.Collapsed;
                 SerialCodeSuccessMessage.Visibility = Visibility.Collapsed;
             }
-            else if (_currentPage == TotalPages) // Page 6
+            else if (_currentPage == 6)
             {
-                // Page 6: Disable Finish button until password is created  
+                // Page 6: Disable Next button until password is created  
                 NextButton.IsEnabled = false;
+            }
+            else if (_currentPage == TotalPages) // Page 7
+            {
+                // Page 7: Final page - Close button
+                NextButton.Content = "Close Setup";
+                NextButton.IsEnabled = true;
             }
             else
             {
@@ -121,7 +134,7 @@ namespace TaktisLiteDLP
 
         private void UpdatePageIndicator()
         {
-            var indicators = new List<Border> { PageIndicator1, PageIndicator2, PageIndicator3, PageIndicator4, PageIndicator5, PageIndicator6 };
+            var indicators = new List<Border> { PageIndicator1, PageIndicator2, PageIndicator3, PageIndicator4, PageIndicator5, PageIndicator6, PageIndicator7 };
             for (int i = 0; i < indicators.Count; i++)
             {
                 indicators[i].Background = i + 1 == _currentPage ? new SolidColorBrush(Color.FromRgb(74, 158, 158)) : new SolidColorBrush(Color.FromRgb(204, 204, 204));
@@ -244,17 +257,15 @@ namespace TaktisLiteDLP
                 NewPasswordBox.IsEnabled = false;
                 ConfirmPasswordBox.IsEnabled = false;
 
-                // Enable the Finish button now that password is created
+                // Enable the Next button to continue to Page 7
                 NextButton.IsEnabled = true;
 
-                // Enable the Finish button and prepare for manual finish
-                // Remove automatic MainWindow creation to avoid duplicates
+                // Update button text to indicate next step
                 var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
                 timer.Tick += (s, args) => 
                 {
                     timer.Stop();
-                    // Just enable finish button - let user manually finish
-                    NextButton.Content = "Finish Setup";
+                    NextButton.Content = "Next →";
                 };
                 timer.Start();
             }

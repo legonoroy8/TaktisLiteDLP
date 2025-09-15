@@ -213,6 +213,35 @@
                             </Border>
                             
                             
+                            <!-- Device Transfer Prevention Controls -->
+                            <Border Background="#FFECF0F1" CornerRadius="8" Padding="15" Margin="0,0,0,15">
+                                <StackPanel>
+                                    <TextBlock Text="Device Transfer Prevention" 
+                                               FontWeight="SemiBold" Margin="0,0,0,10" Foreground="#FF2C5F5F"/>
+                                    
+                                    <!-- USB Transfer Prevention -->
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                        <CheckBox Name="UsbTransferPreventionCheckBox" Content="USB transfer prevention" 
+                                                  Margin="0,0,15,0" IsChecked="True" 
+                                                  Checked="DeviceTransferOption_Changed" Unchecked="DeviceTransferOption_Changed"/>
+                                        <TextBlock Text="(Blocks removable disk and phone/camera transfers)" 
+                                                   VerticalAlignment="Center" FontSize="11" Foreground="#FF7F8C8D"/>
+                                    </StackPanel>
+                                    
+                                    <!-- Bluetooth Transfer Prevention -->
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                        <CheckBox Name="BluetoothTransferPreventionCheckBox" Content="Bluetooth transfer prevention" 
+                                                  Margin="0,0,15,0" IsChecked="True" 
+                                                  Checked="DeviceTransferOption_Changed" Unchecked="DeviceTransferOption_Changed"/>
+                                        <TextBlock Text="(Prevents file transfers via Bluetooth)" 
+                                                   VerticalAlignment="Center" FontSize="11" Foreground="#FF7F8C8D"/>
+                                    </StackPanel>
+                                    
+                                    <TextBlock Text="These settings require a system restart to take full effect. Registry modifications will be applied automatically." 
+                                               FontSize="11" Foreground="#FF7F8C8D" Margin="0,8,0,0" TextWrapping="Wrap" FontWeight="Medium"/>
+                                </StackPanel>
+                            </Border>
+                            
                             <!-- Temporary Clipboard Authorization Duration -->
                             <Border Background="#FFECF0F1" CornerRadius="8" Padding="15">
                                 <StackPanel>

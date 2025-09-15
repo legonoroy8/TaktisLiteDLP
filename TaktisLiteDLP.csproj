@@ -6,6 +6,8 @@
     <Nullable>enable</Nullable>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>
     
     <!-- Application icon -->
     <ApplicationIcon>$(MSBuildProjectDirectory)\logo.ico</ApplicationIcon>
@@ -29,5 +31,27 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite" Version="9.0.8" />
   </ItemGroup>
+
+  <ItemGroup>
+    <Compile Remove="StartupStub\**" />
+    <EmbeddedResource Remove="StartupStub\**" />
+    <None Remove="StartupStub\**" />
+    <Page Remove="StartupStub\**" />
+  </ItemGroup>
+
+  <!-- Post-build step to publish and copy startup stub to output directory -->
+  <Target Name="CopyStartupStub" AfterTargets="Build">
+    <PropertyGroup>
+      <StartupStubTargetPath>$(OutputPath)TaktisLiteDLP.StartupStub.exe</StartupStubTargetPath>
+    </PropertyGroup>
+    
+    <!-- Publish the startup stub project as a self-contained single-file executable -->
+    <Exec Command="dotnet publish $(MSBuildProjectDirectory)\StartupStub\TaktisLiteDLP.StartupStub.csproj --configuration $(Configuration) --output $(OutputPath) --verbosity quiet" 
+          Condition="!Exists('$(StartupStubTargetPath)')" />
+    
+    <Message Text="Published startup stub to '$(StartupStubTargetPath)'" 
+             Condition="Exists('$(StartupStubTargetPath)')" 
+             Importance="high" />
+  </Target>
 
 </Project>

@@ -115,7 +115,7 @@ namespace TaktisLiteDLP
         }
 
         /// <summary>
-        /// Disables file transfer blocking by restoring original registry settings
+        /// Disables file transfer blocking based on settings configuration
         /// </summary>
         /// <returns>True if blocking was successfully disabled</returns>
         public async Task<bool> DisableBlockingAsync()
@@ -123,12 +123,42 @@ namespace TaktisLiteDLP
             try
             {
                 RequireAdministratorPrivileges();
-
-                // Restore original registry settings from backup
-                await RestoreFromBackupAsync();
-
-                _isBlocked = false;
-                _logger?.LogEvent("File transfer blocking disabled successfully", "BluetoothAndUSBRegistryManager");
+                
+                // Get current settings from SettingsManager
+                var settingsManager = SettingsManager.Instance;
+                bool usbPreventionEnabled = settingsManager.UsbTransferPrevention;
+                bool bluetoothPreventionEnabled = settingsManager.BluetoothTransferPrevention;
+                
+                _logger?.LogEvent($"DisableBlockingAsync: USB prevention = {usbPreventionEnabled}, Bluetooth prevention = {bluetoothPreventionEnabled}", "BluetoothAndUSBRegistryManager");
+                
+                // Only restore USB registry values if USB prevention is disabled
+                if (!usbPreventionEnabled)
+                {
+                    // Set Deny_Write to 0 for both removable disk and phone/camera registry
+                    WriteDwordHKLM(Path.Combine(RSA_BASE, GUID_REMOVABLE_DISKS), VALUE_DENY_WRITE, 0);
+                    WriteDwordHKLM(Path.Combine(RSA_BASE, GUID_WPD), VALUE_DENY_WRITE, 0);
+                    _logger?.LogEvent("Disabled USB transfer blocking (Deny_Write set to 0)", "BluetoothAndUSBRegistryManager");
+                }
+                
+                // Only restore Bluetooth registry values if Bluetooth prevention is disabled
+                if (!bluetoothPreventionEnabled)
+                {
+                    // Set Bluetooth fsquirt value to 0 (enabled)
+                    WriteDwordHKLM(BT_KEY_PATH, BT_VALUE_NAME, 0);
+                    RegisterBluetoothWizard(true); // Re-enable Bluetooth wizard
+                    _logger?.LogEvent("Disabled Bluetooth transfer blocking (fsquirt set to 0)", "BluetoothAndUSBRegistryManager");
+                }
+                
+                // Only mark as not blocked if both features are disabled
+                if (!usbPreventionEnabled && !bluetoothPreventionEnabled)
+                {
+                    _isBlocked = false;
+                    _logger?.LogEvent("File transfer blocking fully disabled", "BluetoothAndUSBRegistryManager");
+                }
+                else
+                {
+                    _logger?.LogEvent("Partial blocking remains active based on settings", "BluetoothAndUSBRegistryManager");
+                }
                 
                 return true;
             }
@@ -205,57 +235,106 @@ namespace TaktisLiteDLP
         {
             try
             {
-                // Skip backup creation if it already exists to preserve original state
+                // Read current original values (may be null if not present)
+                int? currentBt = ReadDwordHKLM(BT_KEY_PATH, BT_VALUE_NAME);
+                int? currentRemovable = ReadDwordHKLM(Path.Combine(RSA_BASE, GUID_REMOVABLE_DISKS), VALUE_DENY_WRITE);
+                int? currentWpd = ReadDwordHKLM(Path.Combine(RSA_BASE, GUID_WPD), VALUE_DENY_WRITE);
+
+                // Policy: if a value is null/non-existent, store "enabled" (0) as its original value.
+                int normalizedBt = currentBt ?? 0;
+                int normalizedRemovable = currentRemovable ?? 0;
+                int normalizedWpd = currentWpd ?? 0;
+
+                RegistryBackup backupData;
+
                 if (File.Exists(_backupFilePath))
                 {
-                    _logger?.LogEvent("Registry backup already exists, using existing backup", "BluetoothAndUSBRegistryManager");
-                    return;
+                    // Load existing backup and fill only missing (null) fields, preserving true existing values.
+                    var existingJson = await File.ReadAllTextAsync(_backupFilePath);
+                    var existing = JsonSerializer.Deserialize<RegistryBackup>(existingJson, new JsonSerializerOptions
+                    {
+                        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+                    }) ?? new RegistryBackup();
+
+                    if (!existing.BluetoothFsquirtValue.HasValue)
+                        existing.BluetoothFsquirtValue = normalizedBt;
+                    if (!existing.RemovableDisksWriteValue.HasValue)
+                        existing.RemovableDisksWriteValue = normalizedRemovable;
+                    if (!existing.WPDWriteValue.HasValue)
+                        existing.WPDWriteValue = normalizedWpd;
+
+                    existing.BackupCreatedUtc = existing.BackupCreatedUtc == default ? DateTime.UtcNow : existing.BackupCreatedUtc;
+                    existing.TaktisVersion = string.IsNullOrWhiteSpace(existing.TaktisVersion)
+                        ? System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "Unknown"
+                        : existing.TaktisVersion;
+
+                    backupData = existing;
+
+                    _logger?.LogEvent("Registry backup exists; updated null fields with defaults (enabled=0) where necessary", "BluetoothAndUSBRegistryManager");
+                }
+                else
+                {
+                    // Create new backup with normalized values (no nulls)
+                    backupData = new RegistryBackup
+                    {
+                        BluetoothFsquirtValue = normalizedBt,
+                        RemovableDisksWriteValue = normalizedRemovable,
+                        WPDWriteValue = normalizedWpd,
+                        BackupCreatedUtc = DateTime.UtcNow,
+                        TaktisVersion = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "Unknown"
+                    };
                 }
 
-                var backupData = new RegistryBackup
+                var json = JsonSerializer.Serialize(backupData, new JsonSerializerOptions
                 {
-                    BluetoothFsquirtValue = ReadDwordHKLM(BT_KEY_PATH, BT_VALUE_NAME),
-                    RemovableDisksWriteValue = ReadDwordHKLM(Path.Combine(RSA_BASE, GUID_REMOVABLE_DISKS), VALUE_DENY_WRITE),
-                    WPDWriteValue = ReadDwordHKLM(Path.Combine(RSA_BASE, GUID_WPD), VALUE_DENY_WRITE),
-                    BackupCreatedUtc = DateTime.UtcNow,
-                    TaktisVersion = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "Unknown"
-                };
-
-                var json = JsonSerializer.Serialize(backupData, new JsonSerializerOptions 
-                { 
                     WriteIndented = true,
                     PropertyNamingPolicy = JsonNamingPolicy.CamelCase
                 });
 
                 await File.WriteAllTextAsync(_backupFilePath, json);
-                _logger?.LogEvent($"Registry backup created successfully: {_backupFilePath}", "BluetoothAndUSBRegistryManager");
+                _logger?.LogEvent($"Registry backup saved: {_backupFilePath}", "BluetoothAndUSBRegistryManager");
             }
             catch (Exception ex)
             {
-                _logger?.LogEvent($"Failed to create registry backup: {ex.Message}", "BluetoothAndUSBRegistryManager", LogLevel.Error);
+                _logger?.LogEvent($"Failed to create/update registry backup: {ex.Message}", "BluetoothAndUSBRegistryManager", LogLevel.Error);
                 throw;
             }
         }
 
         /// <summary>
-        /// Applies registry settings to block file transfers
+        /// Applies registry settings to block file transfers based on current settings
         /// </summary>
         private void ApplyBlockingSettings()
         {
             try
             {
-                // Block write access to removable disks
-                WriteDwordHKLM(Path.Combine(RSA_BASE, GUID_REMOVABLE_DISKS), VALUE_DENY_WRITE, 1);
-                _logger?.LogEvent("Blocked write access to removable disks", "BluetoothAndUSBRegistryManager");
+                // Get current settings
+                var settingsManager = SettingsManager.Instance;
+                bool usbPreventionEnabled = settingsManager.UsbTransferPrevention;
+                bool bluetoothPreventionEnabled = settingsManager.BluetoothTransferPrevention;
 
-                // Block write access to WPD devices (phones, cameras, etc.)
-                WriteDwordHKLM(Path.Combine(RSA_BASE, GUID_WPD), VALUE_DENY_WRITE, 1);
-                _logger?.LogEvent("Blocked write access to WPD devices", "BluetoothAndUSBRegistryManager");
+                _logger?.LogEvent($"ApplyBlockingSettings: USB prevention = {usbPreventionEnabled}, Bluetooth prevention = {bluetoothPreventionEnabled}", "BluetoothAndUSBRegistryManager");
 
-                // Disable Bluetooth file transfer wizard
-                WriteDwordHKLM(BT_KEY_PATH, BT_VALUE_NAME, 1);
-                RegisterBluetoothWizard(false);
-                _logger?.LogEvent("Disabled Bluetooth file transfer wizard", "BluetoothAndUSBRegistryManager");
+                // Apply USB-related blocking only if enabled
+                if (usbPreventionEnabled)
+                {
+                    // Block write access to removable disks
+                    WriteDwordHKLM(Path.Combine(RSA_BASE, GUID_REMOVABLE_DISKS), VALUE_DENY_WRITE, 1);
+                    _logger?.LogEvent("Blocked write access to removable disks (per settings)", "BluetoothAndUSBRegistryManager");
+
+                    // Block write access to WPD devices (phones, cameras, etc.)
+                    WriteDwordHKLM(Path.Combine(RSA_BASE, GUID_WPD), VALUE_DENY_WRITE, 1);
+                    _logger?.LogEvent("Blocked write access to WPD devices (per settings)", "BluetoothAndUSBRegistryManager");
+                }
+
+                // Apply Bluetooth-related blocking only if enabled
+                if (bluetoothPreventionEnabled)
+                {
+                    // Disable Bluetooth file transfer wizard
+                    WriteDwordHKLM(BT_KEY_PATH, BT_VALUE_NAME, 1);
+                    RegisterBluetoothWizard(false);
+                    _logger?.LogEvent("Disabled Bluetooth file transfer wizard (per settings)", "BluetoothAndUSBRegistryManager");
+                }
             }
             catch (Exception ex)
             {
@@ -424,7 +503,8 @@ namespace TaktisLiteDLP
         #region IDisposable Implementation
 
         /// <summary>
-        /// Automatically restores registry settings when the object is disposed
+        /// Disposes the registry manager without automatic restoration
+        /// Registry settings remain as configured by user preferences
         /// </summary>
         public void Dispose()
         {
@@ -434,10 +514,8 @@ namespace TaktisLiteDLP
             {
                 if (_isBlocked)
                 {
-                    _logger?.LogEvent("Disposing BluetoothAndUSBRegistryManager - restoring original settings", "BluetoothAndUSBRegistryManager");
-                    
-                    // Restore settings synchronously during disposal
-                    Task.Run(async () => await RestoreFromBackupAsync()).Wait(TimeSpan.FromSeconds(10));
+                    _logger?.LogEvent("Disposing BluetoothAndUSBRegistryManager - registry settings maintained per user preferences", "BluetoothAndUSBRegistryManager");
+                    // No automatic restoration - settings are maintained based on user configuration
                 }
             }
             catch (Exception ex)

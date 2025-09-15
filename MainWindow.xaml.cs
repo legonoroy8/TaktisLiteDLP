@@ -129,6 +129,9 @@ namespace TaktisLiteDLP
                 // Handle initial window state based on startup settings
                 HandleStartupWindowState();
                 
+                // Validate tray settings integration for debugging
+                ValidateTraySettingsIntegration();
+                
                 // Register cleanup and window state events
                 this.Closing += Window_Closing;
                 this.StateChanged += Window_StateChanged;
@@ -187,6 +190,7 @@ namespace TaktisLiteDLP
         
         /// <summary>
         /// Handles the startup window state based on user settings
+        /// Ensures proper window initialization for both visible and tray-only startup modes
         /// </summary>
         private void HandleStartupWindowState()
         {
@@ -194,12 +198,24 @@ namespace TaktisLiteDLP
             {
                 if (_settingsManager.StartMinimizedToTray && _systemTrayManager != null)
                 {
-                    // Start minimized to tray - hide the window immediately
-                    this.WindowState = WindowState.Minimized;
+                    // For tray startup: Initialize window properties but keep it hidden
+                    // This ensures the window is fully loaded and all components work properly
+                    this.WindowState = WindowState.Normal; // Set normal state first
+                    this.ShowInTaskbar = false; // Hide from taskbar
+                    
+                    // Ensure window is positioned properly (but hidden)
+                    this.Left = -32000; // Position off-screen
+                    this.Top = -32000;
+                    
+                    // Actually show the window briefly to ensure it's fully initialized
+                    this.Show();
+                    
+                    // Immediately hide it and show tray icon
                     this.Hide();
+                    this.ShowInTaskbar = false;
                     _systemTrayManager.ShowTrayIcon();
                     
-                    _logger?.LogEvent("Application started minimized to system tray", "MainWindow");
+                    _logger?.LogEvent("Application started minimized to system tray (window initialized but hidden)", "MainWindow");
                     
                     // Show startup notification if notifications are enabled
                     if (_settingsManager.ShowTrayNotifications)
@@ -213,6 +229,7 @@ namespace TaktisLiteDLP
                 else
                 {
                     // Show window normally
+                    this.ShowInTaskbar = true;
                     this.Show();
                     this.WindowState = WindowState.Normal;
                     _logger?.LogEvent("Application started with window visible", "MainWindow");
@@ -222,6 +239,7 @@ namespace TaktisLiteDLP
             {
                 _logger?.LogEvent($"Error handling startup window state: {ex.Message}", "MainWindow", LogLevel.Error);
                 // Fallback to normal window display
+                this.ShowInTaskbar = true;
                 this.Show();
                 this.WindowState = WindowState.Normal;
             }
@@ -238,6 +256,7 @@ namespace TaktisLiteDLP
                 {
                     // Hide to system tray when minimized
                     this.Hide();
+                    this.ShowInTaskbar = false;
                     _systemTrayManager?.ShowTrayIcon();
                     
                     _logger?.LogEvent("Window minimized to system tray", "MainWindow");
@@ -256,6 +275,11 @@ namespace TaktisLiteDLP
         {
             try
             {
+                // Restore window properties for normal display
+                this.ShowInTaskbar = true;
+                this.Left = (SystemParameters.PrimaryScreenWidth - this.Width) / 2; // Center horizontally
+                this.Top = (SystemParameters.PrimaryScreenHeight - this.Height) / 2; // Center vertically
+                
                 // Show and activate the window
                 this.Show();
                 this.WindowState = WindowState.Normal;
@@ -476,7 +500,7 @@ namespace TaktisLiteDLP
                 }
                 
                 // Create and show the settings window
-                var settingsWindow = new SettingsWindow();
+                var settingsWindow = new SettingsWindow(_logger);
                 settingsWindow.Owner = this; // Set as child window
                 settingsWindow.ShowDialog(); // Show as modal dialog
                 
@@ -661,6 +685,7 @@ namespace TaktisLiteDLP
             {
                 // Hide window to system tray
                 this.Hide();
+                this.ShowInTaskbar = false;
                 _systemTrayManager?.ShowTrayIcon();
                 
                 _logger?.LogEvent("Window minimized to system tray", "MainWindow");
@@ -669,6 +694,7 @@ namespace TaktisLiteDLP
             {
                 // Traditional minimize to taskbar
                 this.WindowState = WindowState.Minimized;
+                this.ShowInTaskbar = true;
                 _logger?.LogEvent("Window minimized to taskbar", "MainWindow");
             }
         }
@@ -682,6 +708,7 @@ namespace TaktisLiteDLP
             {
                 // Hide window to system tray instead of closing
                 this.Hide();
+                this.ShowInTaskbar = false;
                 _systemTrayManager?.ShowTrayIcon();
                 
                 _logger?.LogEvent("Window closed to system tray", "MainWindow");
@@ -743,9 +770,9 @@ namespace TaktisLiteDLP
         
         /// <summary>
         /// Performs complete cleanup including registry restoration and monitoring shutdown
-        /// Extracted from Window_Closing for reuse in ResetSetup_Click
+        /// Extracted from Window_Closing for reuse in ResetSetup_Click and App.xaml.cs OnExit
         /// </summary>
-        private async Task PerformCompleteCleanup()
+        public async Task PerformCompleteCleanup()
         {
             try
             {
@@ -780,7 +807,35 @@ namespace TaktisLiteDLP
                     }
                 }
                 
-                _logger?.LogEvent("Complete cleanup finished successfully", "MainWindow");
+                // Unsubscribe from settings events to prevent memory leaks
+                try
+                {
+                    if (_settingsManager != null)
+                    {
+                        _settingsManager.SettingsChanged -= OnSettingsChanged;
+                        _logger?.LogEvent("Settings events unsubscribed during cleanup", "MainWindow");
+                    }
+                }
+                catch (Exception settingsEx)
+                {
+                    _logger?.LogEvent($"Error unsubscribing from settings events: {settingsEx.Message}", "MainWindow", LogLevel.Warning);
+                }
+                
+                // Dispose logger last since other components might need it for cleanup logging
+                try
+                {
+                    if (_logger != null)
+                    {
+                        _logger.LogEvent("Complete cleanup finished successfully - disposing logger", "MainWindow");
+                        _logger.Dispose();
+                        _logger = null;
+                    }
+                }
+                catch (Exception loggerEx)
+                {
+                    // Can't log this since logger is being disposed, but capture for debugging if needed
+                    System.Diagnostics.Debug.WriteLine($"Error disposing logger during cleanup: {loggerEx.Message}");
+                }
             }
             catch (Exception ex)
             {
@@ -1034,8 +1089,8 @@ namespace TaktisLiteDLP
                 // Phase 3: Initialize drag and drop detection monitoring
                 StartDragDetector();
                 
-                // Phase 4: Initialize Bluetooth and USB registry blocking
-                await StartBluetoothUsbBlockingAsync();
+                // Note: Bluetooth and USB registry blocking is now only applied when settings are saved
+                // This improves UX by avoiding immediate registry changes on app startup
                 
                 _logger?.LogEvent("Phase 2 monitoring started successfully", "MainWindow");
             }
@@ -1612,6 +1667,27 @@ namespace TaktisLiteDLP
                         }
                         break;
                         
+                    // System Tray Settings Handlers
+                    case "ShowTrayOnStartup":
+                        HandleTrayIntegrationChange((bool)e.NewValue);
+                        break;
+                        
+                    case "MinimizeToTray":
+                        HandleTrayBehaviorChange("MinimizeToTray", (bool)e.NewValue);
+                        break;
+                        
+                    case "CloseToTray":
+                        HandleTrayBehaviorChange("CloseToTray", (bool)e.NewValue);
+                        break;
+                        
+                    case "ShowTrayNotifications":
+                        HandleTrayNotificationChange((bool)e.NewValue);
+                        break;
+                        
+                    case "StartMinimizedToTray":
+                        HandleStartMinimizedToTrayChange((bool)e.NewValue);
+                        break;
+                        
                     case "BulkUpdate":
                         // Handle bulk settings updates
                         var newSettings = e.NewValue as TaktisSettings;
@@ -1619,6 +1695,7 @@ namespace TaktisLiteDLP
                         {
                             HandleMasterSwitchChange(newSettings.MasterSwitchEnabled);
                             SyncAuthorizedProcesses(newSettings.AuthorizedProcesses);
+                            HandleBulkTraySettingsUpdate(newSettings);
                         }
                         break;
                 }
@@ -1716,8 +1793,196 @@ namespace TaktisLiteDLP
             });
         }
         
+        #region Tray Settings Handlers
+        
         /// <summary>
-        /// Synchronizes authorized processes with monitoring components
+        /// Handles ShowTrayOnStartup setting changes - enables/disables tray integration
+        /// </summary>
+        /// <param name="enabled">Whether tray integration should be enabled</param>
+        private void HandleTrayIntegrationChange(bool enabled)
+        {
+            try
+            {
+                _logger?.LogEvent($"Handling tray integration change - enabled: {enabled}", "MainWindow");
+                
+                if (enabled)
+                {
+                    if (_systemTrayManager == null)
+                    {
+                        // Initialize tray manager if it doesn't exist
+                        _systemTrayManager = new SystemTrayManager(this, _settingsManager, _logger);
+                        
+                        // Subscribe to tray events
+                        _systemTrayManager.ShowWindowRequested += OnTrayShowWindowRequested;
+                        _systemTrayManager.ExitApplicationRequested += OnTrayExitApplicationRequested;
+                        
+                        _logger?.LogEvent("System tray manager created and initialized", "MainWindow");
+                    }
+                    else
+                    {
+                        // Re-enable existing tray manager
+                        _systemTrayManager.EnableTrayIntegration();
+                    }
+                    
+                    // Update protection status in tray
+                    _systemTrayManager.UpdateProtectionStatus(_masterToggleEnabled && !string.IsNullOrEmpty(_selectedVaultPath));
+                }
+                else
+                {
+                    // Disable tray integration
+                    if (_systemTrayManager != null)
+                    {
+                        _systemTrayManager.DisableTrayIntegration();
+                        _logger?.LogEvent("System tray integration disabled", "MainWindow");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error handling tray integration change: {ex.Message}", "MainWindow", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Handles tray behavior setting changes (MinimizeToTray, CloseToTray)
+        /// </summary>
+        /// <param name="settingName">Name of the setting that changed</param>
+        /// <param name="enabled">New value for the setting</param>
+        private void HandleTrayBehaviorChange(string settingName, bool enabled)
+        {
+            try
+            {
+                _logger?.LogEvent($"Handling tray behavior change - {settingName}: {enabled}", "MainWindow");
+                
+                // Update the tray manager with current settings
+                if (_systemTrayManager != null)
+                {
+                    _systemTrayManager.UpdateTraySettings(_settingsManager.CurrentSettings);
+                    _systemTrayManager.ReloadConfiguration();
+                }
+                
+                // Log specific behavior changes
+                switch (settingName)
+                {
+                    case "MinimizeToTray":
+                        _logger?.LogEvent($"Minimize to tray behavior updated: {enabled}", "MainWindow");
+                        break;
+                    case "CloseToTray":
+                        _logger?.LogEvent($"Close to tray behavior updated: {enabled}", "MainWindow");
+                        break;
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error handling tray behavior change: {ex.Message}", "MainWindow", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Handles tray notification setting changes
+        /// </summary>
+        /// <param name="enabled">Whether tray notifications should be enabled</param>
+        private void HandleTrayNotificationChange(bool enabled)
+        {
+            try
+            {
+                _logger?.LogEvent($"Handling tray notification change - enabled: {enabled}", "MainWindow");
+                
+                if (_systemTrayManager != null)
+                {
+                    _systemTrayManager.UpdateNotificationSettings(enabled);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error handling tray notification change: {ex.Message}", "MainWindow", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Handles StartMinimizedToTray setting changes
+        /// This setting takes effect on next application start
+        /// </summary>
+        /// <param name="enabled">Whether application should start minimized to tray</param>
+        private void HandleStartMinimizedToTrayChange(bool enabled)
+        {
+            try
+            {
+                _logger?.LogEvent($"StartMinimizedToTray setting changed to: {enabled} (effective on next startup)", "MainWindow");
+                
+                // This setting only affects the next application startup
+                // The current session behavior doesn't change
+                // We could optionally show a user notification about this
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error handling StartMinimizedToTray change: {ex.Message}", "MainWindow", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Handles bulk tray settings updates from BulkUpdate events
+        /// </summary>
+        /// <param name="newSettings">The new settings containing tray configurations</param>
+        private void HandleBulkTraySettingsUpdate(TaktisSettings newSettings)
+        {
+            try
+            {
+                _logger?.LogEvent("Handling bulk tray settings update", "MainWindow");
+                
+                // Handle ShowTrayOnStartup
+                if (newSettings.ShowTrayOnStartup != (_systemTrayManager != null))
+                {
+                    HandleTrayIntegrationChange(newSettings.ShowTrayOnStartup);
+                }
+                
+                // Update tray manager with new settings if it exists
+                if (_systemTrayManager != null && newSettings.ShowTrayOnStartup)
+                {
+                    _systemTrayManager.UpdateTraySettings(newSettings);
+                    _systemTrayManager.ReloadConfiguration();
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error handling bulk tray settings update: {ex.Message}", "MainWindow", LogLevel.Error);
+            }
+        }
+        
+        #endregion
+        
+        /// <summary>
+        /// Validates the current tray settings integration for debugging purposes
+        /// </summary>
+        private void ValidateTraySettingsIntegration()
+        {
+            try
+            {
+                var currentSettings = _settingsManager.CurrentSettings;
+                
+                _logger?.LogEvent("=== Tray Settings Integration Status ===", "MainWindow");
+                _logger?.LogEvent($"ShowTrayOnStartup: {currentSettings.ShowTrayOnStartup}", "MainWindow");
+                _logger?.LogEvent($"StartMinimizedToTray: {currentSettings.StartMinimizedToTray}", "MainWindow");
+                _logger?.LogEvent($"MinimizeToTray: {currentSettings.MinimizeToTray}", "MainWindow");
+                _logger?.LogEvent($"CloseToTray: {currentSettings.CloseToTray}", "MainWindow");
+                _logger?.LogEvent($"ShowTrayNotifications: {currentSettings.ShowTrayNotifications}", "MainWindow");
+                _logger?.LogEvent($"SystemTrayManager exists: {_systemTrayManager != null}", "MainWindow");
+                
+                if (_systemTrayManager != null)
+                {
+                    _logger?.LogEvent($"Tray icon visible: {_systemTrayManager.IsTrayVisible}", "MainWindow");
+                }
+                
+                _logger?.LogEvent("=== End Tray Settings Status ===", "MainWindow");
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error validating tray settings integration: {ex.Message}", "MainWindow", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Syncs authorized processes with monitoring components
         /// </summary>
         /// <param name="authorizedProcesses">List of authorized process paths</param>
         private void SyncAuthorizedProcesses(List<string> authorizedProcesses)
@@ -2610,14 +2875,22 @@ namespace TaktisLiteDLP
                 {
                     try
                     {
+                        // Disable tray integration before disposing to ensure clean shutdown
+                        _systemTrayManager.DisableTrayIntegration();
+                        
+                        // Unsubscribe from events
                         _systemTrayManager.ShowWindowRequested -= OnTrayShowWindowRequested;
                         _systemTrayManager.ExitApplicationRequested -= OnTrayExitApplicationRequested;
+                        
+                        // Dispose the manager
                         _systemTrayManager.Dispose();
                         _systemTrayManager = null;
-                        _logger?.LogEvent("System tray manager disposed", "MainWindow");
+                        
+                        _logger?.LogEvent("System tray manager cleaned up and disposed", "MainWindow");
                     }
                     catch (Exception trayEx)
                     {
+                        _logger?.LogEvent($"Error disposing system tray: {trayEx.Message}", "MainWindow", LogLevel.Error);
                         System.Diagnostics.Debug.WriteLine($"Error disposing system tray: {trayEx.Message}");
                     }
                 }

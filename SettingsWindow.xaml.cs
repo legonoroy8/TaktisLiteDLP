@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -22,16 +25,24 @@ namespace TaktisLiteDLP
         
         // Settings integration
         private SettingsManager _settingsManager;
+        private Logger? _logger;
+        
+        // Startup task management
+        private const string StartupTaskName = "TaktisLiteDLP_AutoStart";
+        private const string StartupRunValueName = "Taktis Lite DLP (Managed by Task Scheduler)";
+        private const string StartupStubExeName = "TaktisLiteDLP.StartupStub.exe";
 
         /// <summary>
         /// Constructor - initializes the settings window
         /// </summary>
-        public SettingsWindow()
+        /// <param name="logger">Optional logger for registry operations</param>
+        public SettingsWindow(Logger? logger = null)
         {
             InitializeComponent();
             
             // Initialize settings management integration
             _settingsManager = SettingsManager.Instance;
+            _logger = logger;
             
             // Initialize settings with default values
             LoadSettings();
@@ -306,6 +317,10 @@ namespace TaktisLiteDLP
                 if (LaunchAtStartupCheckBox != null) LaunchAtStartupCheckBox.IsChecked = IsLaunchAtStartupEnabled();
                 if (RequirePasswordSettingsCheckBox != null) RequirePasswordSettingsCheckBox.IsChecked = currentSettings.RequirePasswordForSettings;
                 
+                // Device Transfer Prevention settings
+                if (UsbTransferPreventionCheckBox != null) UsbTransferPreventionCheckBox.IsChecked = currentSettings.UsbTransferPrevention;
+                if (BluetoothTransferPreventionCheckBox != null) BluetoothTransferPreventionCheckBox.IsChecked = currentSettings.BluetoothTransferPrevention;
+                
                 // System tray settings
                 if (ShowTrayOnStartupCheckBox != null) ShowTrayOnStartupCheckBox.IsChecked = currentSettings.ShowTrayOnStartup;
                 if (StartMinimizedToTrayCheckBox != null) StartMinimizedToTrayCheckBox.IsChecked = currentSettings.StartMinimizedToTray;
@@ -349,7 +364,7 @@ namespace TaktisLiteDLP
         /// Apply settings and save to storage
         /// Enhanced to work with SettingsManager - fixes Issue #5
         /// </summary>
-        private void ApplySettings()
+        private async void ApplySettings()
         {
             try
             {
@@ -368,6 +383,11 @@ namespace TaktisLiteDLP
                     }
                 }
                 
+                // Check if device transfer prevention settings have changed
+                var currentSettings = _settingsManager.CurrentSettings;
+                bool usbChanged = (UsbTransferPreventionCheckBox?.IsChecked ?? true) != currentSettings.UsbTransferPrevention;
+                bool bluetoothChanged = (BluetoothTransferPreventionCheckBox?.IsChecked ?? true) != currentSettings.BluetoothTransferPrevention;
+                
                 // Create settings object with current UI state
                 var settings = new TaktisSettings
                 {
@@ -379,6 +399,10 @@ namespace TaktisLiteDLP
                     
                     // Clipboard authorization settings
                     TemporaryClipboardAuthorizationDurationMinutes = int.TryParse(ClipboardDurationTextBox?.Text, out int duration) ? duration : 5,
+                    
+                    // Device Transfer Prevention settings
+                    UsbTransferPrevention = UsbTransferPreventionCheckBox?.IsChecked ?? true,
+                    BluetoothTransferPrevention = BluetoothTransferPreventionCheckBox?.IsChecked ?? true,
                     
                     // System tray settings
                     ShowTrayOnStartup = ShowTrayOnStartupCheckBox?.IsChecked ?? true,
@@ -403,9 +427,30 @@ namespace TaktisLiteDLP
                 // Update settings via SettingsManager
                 _settingsManager.UpdateSettings(settings);
                 
-                // Settings applied successfully - no confirmation message needed
-                // User feedback will be provided through vault configuring progress dialog if vault changes
-
+                // Apply registry changes if device transfer prevention settings have changed
+                if (usbChanged || bluetoothChanged)
+                {
+                    await ApplyRegistryChangesAsync(settings.UsbTransferPrevention, settings.BluetoothTransferPrevention);
+                    
+                    try
+                    {
+                        // Show restart required dialog
+                        var restartDialog = new RegistrySettingsChangedSoRestartRequiredDialog();
+                        restartDialog.Owner = this;
+                        restartDialog.ShowDialog();
+                    }
+                    catch (Exception ex)
+                    {
+                        // If dialog fails, still inform user via message box
+                        MessageBox.Show(
+                            "Changes have been made to device transfer prevention settings.\n\n" +
+                            "Please restart your computer to fully apply the registry changes.",
+                            "Restart Required",
+                            MessageBoxButton.OK,
+                            MessageBoxImage.Warning);
+                    }
+                }
+                
                 _hasUnsavedChanges = false;
                 UpdateApplyButtonState();
                 
@@ -441,6 +486,71 @@ namespace TaktisLiteDLP
             }
 
             this.Close();
+        }
+
+        /// <summary>
+        /// Apply registry changes for USB and Bluetooth transfer prevention
+        /// Only called when settings are successfully saved with password verification
+        /// </summary>
+        /// <param name="usbPrevention">Enable USB transfer prevention</param>
+        /// <param name="bluetoothPrevention">Enable Bluetooth transfer prevention</param>
+        private async Task ApplyRegistryChangesAsync(bool usbPrevention, bool bluetoothPrevention)
+        {
+            try
+            {
+                // Create registry manager instance
+                using var registryManager = new BluetoothAndUSBRegistryManager(_logger);
+                
+                // Apply the appropriate registry settings based on the checkboxes
+                if (usbPrevention || bluetoothPrevention)
+                {
+                    // Enable blocking for selected features
+                    bool success = await registryManager.EnableBlockingAsync();
+                    if (success)
+                    {
+                        _logger?.LogEvent($"Registry blocking enabled - USB: {usbPrevention}, Bluetooth: {bluetoothPrevention}", "SettingsWindow");
+                    }
+                    else
+                    {
+                        _logger?.LogEvent("Failed to enable registry blocking", "SettingsWindow", LogLevel.Error);
+                        MessageBox.Show(
+                            "Failed to apply registry changes for device transfer prevention.\n\n" +
+                            "Please ensure the application is running with administrator privileges.",
+                            "Registry Update Failed",
+                            MessageBoxButton.OK,
+                            MessageBoxImage.Warning);
+                    }
+                }
+                else
+                {
+                    // Disable all blocking
+                    bool success = await registryManager.DisableBlockingAsync();
+                    if (success)
+                    {
+                        _logger?.LogEvent("Registry blocking disabled for both USB and Bluetooth", "SettingsWindow");
+                    }
+                    else
+                    {
+                        _logger?.LogEvent("Failed to disable registry blocking", "SettingsWindow", LogLevel.Error);
+                        MessageBox.Show(
+                            "Failed to restore original registry settings for device transfers.\n\n" +
+                            "Please ensure the application is running with administrator privileges.",
+                            "Registry Restore Failed",
+                            MessageBoxButton.OK,
+                            MessageBoxImage.Warning);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Exception applying registry changes: {ex.Message}", "SettingsWindow", LogLevel.Error);
+                MessageBox.Show(
+                    $"Error applying registry changes: {ex.Message}\n\n" +
+                    "Device transfer prevention settings may not be fully applied.",
+                    "Registry Error",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error);
+            }
         }
 
         #endregion
@@ -877,21 +987,43 @@ namespace TaktisLiteDLP
         /// </summary>
         private void SubscribeToChangeEvents()
         {
-            // Subscribe to all relevant controls for change tracking
-            var checkBoxes = new[]
+            // Subscribe to general settings checkboxes for change tracking
+            var generalCheckBoxes = new[]
             {
                 RequirePasswordSettingsCheckBox,
-                ShowTrayOnStartupCheckBox, StartMinimizedToTrayCheckBox,
-                MinimizeToTrayCheckBox, CloseToTrayCheckBox, ShowTrayNotificationsCheckBox
+                UsbTransferPreventionCheckBox, BluetoothTransferPreventionCheckBox
             };
 
-            foreach (var checkBox in checkBoxes)
+            foreach (var checkBox in generalCheckBoxes)
             {
                 if (checkBox != null)
                 {
                     checkBox.Checked += (s, e) => { _hasUnsavedChanges = true; UpdateApplyButtonState(); };
                     checkBox.Unchecked += (s, e) => { _hasUnsavedChanges = true; UpdateApplyButtonState(); };
                 }
+            }
+            
+            // Subscribe to system tray checkboxes with special handling
+            var trayCheckBoxes = new[]
+            {
+                StartMinimizedToTrayCheckBox, MinimizeToTrayCheckBox, 
+                CloseToTrayCheckBox, ShowTrayNotificationsCheckBox
+            };
+
+            foreach (var checkBox in trayCheckBoxes)
+            {
+                if (checkBox != null)
+                {
+                    checkBox.Checked += TrayOption_Changed;
+                    checkBox.Unchecked += TrayOption_Changed;
+                }
+            }
+            
+            // Subscribe to the main tray checkbox with special handling for panel visibility
+            if (ShowTrayOnStartupCheckBox != null)
+            {
+                ShowTrayOnStartupCheckBox.Checked += TrayOption_Changed;
+                ShowTrayOnStartupCheckBox.Unchecked += TrayOption_Changed;
             }
             
             // Subscribe to Launch at Startup with special handling for immediate registry update
@@ -1146,6 +1278,38 @@ namespace TaktisLiteDLP
         
         #endregion
         
+        #region Device Transfer Prevention Event Handlers
+        
+        /// <summary>
+        /// Handle device transfer prevention option changes
+        /// </summary>
+        private void DeviceTransferOption_Changed(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                var checkBox = sender as CheckBox;
+                if (checkBox != null)
+                {
+                    _hasUnsavedChanges = true;
+                    UpdateApplyButtonState();
+                    
+                    // Log the change for debugging
+                    string settingName = checkBox.Name?.Replace("CheckBox", "") ?? "Unknown";
+                    bool isChecked = checkBox.IsChecked ?? false;
+                    
+                    // Note: We don't show the restart dialog immediately here
+                    // It will be shown when settings are applied
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Error handling device transfer option change: {ex.Message}", "Error",
+                              MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+        
+        #endregion
+        
         #region System Tray Event Handlers
         
         /// <summary>
@@ -1156,7 +1320,7 @@ namespace TaktisLiteDLP
             try
             {
                 var checkBox = sender as CheckBox;
-                if (checkBox == ShowTrayOnStartupCheckBox)
+                if (checkBox?.Name == "ShowTrayOnStartupCheckBox")
                 {
                     // Update tray panel visibility based on main tray checkbox
                     bool trayEnabled = checkBox.IsChecked ?? false;
@@ -1164,10 +1328,23 @@ namespace TaktisLiteDLP
                     
                     _hasUnsavedChanges = true;
                     UpdateApplyButtonState();
+                    
+                    _logger?.LogEvent($"System tray main option changed - enabled: {trayEnabled}", "SettingsWindow");
+                }
+                else
+                {
+                    // Handle other tray-related checkboxes
+                    _hasUnsavedChanges = true;
+                    UpdateApplyButtonState();
+                    
+                    string settingName = checkBox?.Name ?? "Unknown";
+                    bool isChecked = checkBox?.IsChecked ?? false;
+                    _logger?.LogEvent($"Tray option changed - {settingName}: {isChecked}", "SettingsWindow");
                 }
             }
             catch (Exception ex)
             {
+                _logger?.LogEvent($"Error handling tray option change: {ex.Message}", "SettingsWindow", LogLevel.Error);
                 MessageBox.Show($"Error handling tray option change: {ex.Message}", "Error",
                               MessageBoxButton.OK, MessageBoxImage.Warning);
             }
@@ -1192,11 +1369,307 @@ namespace TaktisLiteDLP
                 {
                     trayNotificationPanel.Visibility = trayEnabled ? Visibility.Visible : Visibility.Collapsed;
                 }
+                
+                // If tray is disabled, automatically disable all child tray options
+                // This ensures logical consistency in the UI
+                if (!trayEnabled)
+                {
+                    if (StartMinimizedToTrayCheckBox != null) StartMinimizedToTrayCheckBox.IsChecked = false;
+                    if (MinimizeToTrayCheckBox != null) MinimizeToTrayCheckBox.IsChecked = false;
+                    if (CloseToTrayCheckBox != null) CloseToTrayCheckBox.IsChecked = false;
+                    if (ShowTrayNotificationsCheckBox != null) ShowTrayNotificationsCheckBox.IsChecked = false;
+                    
+                    _logger?.LogEvent("System tray disabled - all child tray options automatically disabled", "SettingsWindow");
+                }
+                else
+                {
+                    _logger?.LogEvent("System tray enabled - tray behavior panels now visible", "SettingsWindow");
+                }
             }
             catch (Exception ex)
             {
+                _logger?.LogEvent($"Error updating tray panel visibility: {ex.Message}", "SettingsWindow", LogLevel.Error);
                 MessageBox.Show($"Error updating tray panel visibility: {ex.Message}", "Error",
                               MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+        
+        #endregion
+        
+        #region Scheduled Task and StartupApproved Management
+        
+        /// <summary>
+        /// Create or update elevated startup task for reliable admin startup
+        /// Uses XML-based task creation to properly handle working directory and avoid command parsing issues
+        /// </summary>
+        /// <param name="exePath">Path to executable</param>
+        /// <param name="arguments">Optional command line arguments</param>
+        /// <returns>True if task created successfully</returns>
+        private bool CreateOrUpdateElevatedStartupTask(string exePath, string arguments = "")
+        {
+            try
+            {
+                string workDir = Path.GetDirectoryName(exePath) ?? AppContext.BaseDirectory;
+        
+                // Create XML task definition with proper working directory support
+                string xml = $@"<?xml version=""1.0"" encoding=""UTF-16""?>
+<Task version=""1.4"" xmlns=""http://schemas.microsoft.com/windows/2004/02/mit/task"">
+  <RegistrationInfo>
+    <Description>Taktis Lite DLP — Launch at user logon</Description>
+  </RegistrationInfo>
+  <Triggers>
+    <LogonTrigger>
+      <Enabled>true</Enabled>
+    </LogonTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id=""Author"">
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>HighestAvailable</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <Hidden>false</Hidden>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Priority>7</Priority>
+  </Settings>
+  <Actions Context=""Author"">
+    <Exec>
+      <Command>{System.Security.SecurityElement.Escape(exePath)}</Command>
+      <Arguments>{System.Security.SecurityElement.Escape(arguments ?? string.Empty)}</Arguments>
+      <WorkingDirectory>{System.Security.SecurityElement.Escape(workDir)}</WorkingDirectory>
+    </Exec>
+  </Actions>
+</Task>";
+        
+                string xmlPath = Path.Combine(Path.GetTempPath(), $"{StartupTaskName}.xml");
+                File.WriteAllText(xmlPath, xml, System.Text.Encoding.Unicode); // schtasks expects UTF-16
+        
+                var psi = new ProcessStartInfo
+                {
+                    FileName = "schtasks.exe",
+                    Arguments = $"/Create /F /TN \"{StartupTaskName}\" /XML \"{xmlPath}\"",
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    CreateNoWindow = true
+                };
+        
+                using var p = Process.Start(psi);
+                string stdout = p?.StandardOutput.ReadToEnd() ?? "";
+                string stderr = p?.StandardError.ReadToEnd() ?? "";
+                p?.WaitForExit();
+        
+                // Clean up temporary XML file
+                try { File.Delete(xmlPath); } catch { /* ignore cleanup errors */ }
+        
+                bool success = p?.ExitCode == 0;
+                if (!success)
+                {
+                    _logger?.LogEvent($"Task create (XML) failed (exit={p?.ExitCode}). Out: {stdout} Err: {stderr}", "SettingsWindow", LogLevel.Error);
+                    return false;
+                }
+        
+                _logger?.LogEvent($"Startup task created/updated via XML: {StartupTaskName}", "SettingsWindow");
+        
+                // Optional quick self-test to catch issues immediately
+                try
+                {
+                    var run = new ProcessStartInfo
+                    {
+                        FileName = "schtasks.exe",
+                        Arguments = $"/Run /TN \"{StartupTaskName}\"",
+                        UseShellExecute = false,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        CreateNoWindow = true
+                    };
+                    using var rp = Process.Start(run);
+                    rp?.WaitForExit(5000);
+                }
+                catch { /* ignore self-test errors */ }
+        
+                return true;
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Exception creating task (XML): {ex.Message}", "SettingsWindow", LogLevel.Error);
+                return false;
+            }
+        }
+        
+        /// <summary>
+        /// Delete the elevated startup task
+        /// </summary>
+        private void DeleteElevatedStartupTask()
+        {
+            try
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = "schtasks.exe",
+                    Arguments = $"/Delete /F /TN \"{StartupTaskName}\"",
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    CreateNoWindow = true
+                };
+                
+                using var p = Process.Start(psi);
+                p?.WaitForExit();
+                
+                if (p?.ExitCode == 0)
+                {
+                    _logger?.LogEvent($"Elevated startup task deleted successfully: {StartupTaskName}", "SettingsWindow");
+                }
+                else
+                {
+                    // Task might not exist, which is fine
+                    _logger?.LogEvent($"Startup task deletion completed (task may not have existed): {StartupTaskName}", "SettingsWindow");
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Exception deleting startup task: {ex.Message}", "SettingsWindow", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Check if the elevated startup task exists and is properly configured
+        /// </summary>
+        /// <returns>True if task exists and is enabled with logon trigger</returns>
+        private bool IsElevatedStartupTaskEnabled()
+        {
+            try
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = "schtasks.exe",
+                    Arguments = $"/Query /TN \"{StartupTaskName}\" /V /FO LIST",
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    CreateNoWindow = true
+                };
+        
+                using var p = Process.Start(psi);
+                string output = p?.StandardOutput.ReadToEnd() ?? "";
+                p?.WaitForExit();
+        
+                bool exists = p?.ExitCode == 0;
+                if (!exists) return false;
+        
+                bool disabled = output.IndexOf("Disabled", StringComparison.OrdinalIgnoreCase) >= 0;
+                bool hasLogonTrigger = output.IndexOf("Triggers:", StringComparison.OrdinalIgnoreCase) >= 0
+                                       && output.IndexOf("At log on", StringComparison.OrdinalIgnoreCase) >= 0;
+        
+                return exists && !disabled && hasLogonTrigger;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+        
+        /// <summary>
+        /// Force StartupApproved registry entry to enabled state (0x02)
+        /// Prevents Windows from silently disabling startup programs
+        /// </summary>
+        /// <param name="valueName">Name of the startup registry value</param>
+        private void SetStartupApprovedEnabled(string valueName)
+        {
+            try
+            {
+                const string approvedKeyPath = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+                using var key = Registry.CurrentUser.CreateSubKey(approvedKeyPath, writable: true);
+                if (key == null) return;
+                
+                // 0x02 = enabled. The remaining bytes can be zeros; Windows fills timestamps later.
+                var enabled = new byte[] { 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+                key.SetValue(valueName, enabled, RegistryValueKind.Binary);
+                
+                _logger?.LogEvent($"StartupApproved set to enabled for: {valueName}", "SettingsWindow");
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error setting StartupApproved for {valueName}: {ex.Message}", "SettingsWindow", LogLevel.Warning);
+            }
+        }
+        
+        /// <summary>
+        /// Returns install directory of current executable
+        /// </summary>
+        private string GetInstallDir()
+        {
+            string exe = GetExecutablePath();
+            return Path.GetDirectoryName(exe) ?? AppContext.BaseDirectory;
+        }
+        
+        /// <summary>
+        /// Write/remove the HKCU\Run "appearance" entry that points to the non-admin stub
+        /// </summary>
+        private void WriteStartupStubRunEntry()
+        {
+            try
+            {
+                string stubPath = Path.Combine(GetInstallDir(), StartupStubExeName);
+                if (!File.Exists(stubPath))
+                {
+                    _logger?.LogEvent($"Startup stub not found at: {stubPath}. Startup Apps entry will not be written.", "SettingsWindow", LogLevel.Warning);
+                    return;
+                }
+        
+                using var runKey = Registry.CurrentUser.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Run", writable: true);
+                if (runKey == null) return;
+        
+                // Keep it quiet; it should do nothing visible when the task exists.
+                runKey.SetValue(StartupRunValueName, $"\"{stubPath}\" --quiet");
+                _logger?.LogEvent($"Startup Apps stub entry created: {StartupRunValueName} -> {stubPath}", "SettingsWindow");
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Failed to write Startup Apps stub entry: {ex.Message}", "SettingsWindow", LogLevel.Warning);
+            }
+        }
+        
+        /// <summary>
+        /// Remove the startup stub registry entry
+        /// </summary>
+        private void RemoveStartupStubRunEntry()
+        {
+            try
+            {
+                using var runKey = Registry.CurrentUser.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Run", writable: true);
+                runKey?.DeleteValue(StartupRunValueName, false);
+                _logger?.LogEvent($"Startup Apps stub entry removed: {StartupRunValueName}", "SettingsWindow");
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Failed to remove Startup Apps stub entry: {ex.Message}", "SettingsWindow", LogLevel.Warning);
+            }
+        }
+        
+        /// <summary>
+        /// Check if the current process is running with elevated (administrator) privileges
+        /// </summary>
+        /// <returns>True if running as administrator</returns>
+        private bool IsProcessElevated()
+        {
+            try
+            {
+                var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+                var principal = new System.Security.Principal.WindowsPrincipal(identity);
+                return principal.IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+            }
+            catch
+            {
+                return false;
             }
         }
         
@@ -1239,22 +1712,32 @@ namespace TaktisLiteDLP
         
         /// <summary>
         /// Enable launch at Windows startup
+        /// Creates both scheduled task (for real autostart) and stub entry (for Startup Apps visibility)
         /// </summary>
         private void EnableLaunchAtStartup()
         {
             try
             {
-                using (RegistryKey key = Registry.CurrentUser.OpenSubKey("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run", true))
+                string exePath = GetExecutablePath();
+                if (string.IsNullOrWhiteSpace(exePath))
+                    throw new InvalidOperationException("Cannot determine executable path.");
+        
+                if (!CreateOrUpdateElevatedStartupTask(exePath, "--autorun"))
                 {
-                    if (key != null)
-                    {
-                        string exePath = System.Reflection.Assembly.GetExecutingAssembly().Location;
-                        key.SetValue("Taktis Lite DLP", $"\"{exePath}\"");
-                    }
+                    MessageBox.Show("Failed to create the Windows scheduled task. See logs for details.",
+                                    "Startup Task Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                    return;
                 }
+        
+                // Optional: cosmetic Startup Apps entry (stub)
+                WriteStartupStubRunEntry();
+                SetStartupApprovedEnabled(StartupRunValueName);
+        
+                _logger?.LogEvent("Autostart ENABLED (XML task + optional StartupApps stub).", "SettingsWindow");
             }
             catch (Exception ex)
             {
+                _logger?.LogEvent($"EnableLaunchAtStartup error: {ex.Message}", "SettingsWindow", LogLevel.Error);
                 MessageBox.Show($"Failed to enable launch at startup: {ex.Message}", "Startup Error",
                               MessageBoxButton.OK, MessageBoxImage.Warning);
             }
@@ -1262,21 +1745,69 @@ namespace TaktisLiteDLP
         
         /// <summary>
         /// Disable launch at Windows startup
+        /// Removes both scheduled task and stub registry entry
         /// </summary>
         private void DisableLaunchAtStartup()
         {
             try
             {
-                using (RegistryKey key = Registry.CurrentUser.OpenSubKey("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run", true))
+                DeleteElevatedStartupTask();
+                RemoveStartupStubRunEntry(); // if you created it
+                _logger?.LogEvent("Autostart DISABLED (task deleted + optional stub removed).", "SettingsWindow");
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"DisableLaunchAtStartup error: {ex.Message}", "SettingsWindow", LogLevel.Error);
+                MessageBox.Show($"Failed to disable launch at startup: {ex.Message}", "Startup Error",
+                              MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+        
+        /// <summary>
+        /// Disable registry-based launch at startup (used for cleanup)
+        /// Removes both canonical and any legacy entries
+        /// </summary>
+        private void DisableLaunchAtStartupRegistry()
+        {
+            try
+            {
+                using (RegistryKey runKey = Registry.CurrentUser.OpenSubKey("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run", true))
                 {
-                    if (key != null)
+                    if (runKey != null)
                     {
-                        key.DeleteValue("Taktis Lite DLP", false);
+                        // Remove canonical entry
+                        const string canonicalValueName = "TaktisLiteDLP";
+                        try
+                        {
+                            runKey.DeleteValue(canonicalValueName, false);
+                            _logger?.LogEvent($"Startup entry removed: {canonicalValueName}", "SettingsWindow");
+                        }
+                        catch
+                        {
+                            // Value doesn't exist, ignore
+                        }
+                        
+                        // Remove any legacy entries (for backward compatibility)
+                        try
+                        {
+                            runKey.DeleteValue("Taktis Lite DLP", false);
+                            _logger?.LogEvent("Legacy startup entry removed: Taktis Lite DLP", "SettingsWindow");
+                        }
+                        catch
+                        {
+                            // Value doesn't exist, ignore
+                        }
+                        
+                        // Clean up any remaining .dll entries
+                        CleanupLegacyStartupEntries(runKey);
+                        
+                        _logger?.LogEvent("Launch at startup disabled - All registry entries removed", "SettingsWindow");
                     }
                 }
             }
             catch (Exception ex)
             {
+                _logger?.LogEvent($"Failed to disable launch at startup: {ex.Message}", "SettingsWindow", LogLevel.Error);
                 MessageBox.Show($"Failed to disable launch at startup: {ex.Message}", "Startup Error",
                               MessageBoxButton.OK, MessageBoxImage.Warning);
             }
@@ -1284,26 +1815,201 @@ namespace TaktisLiteDLP
         
         /// <summary>
         /// Check if launch at startup is currently enabled
+        /// Reports based on the task; stub is cosmetic
         /// </summary>
         private bool IsLaunchAtStartupEnabled()
         {
+            return IsElevatedStartupTaskEnabled();
+        }
+        
+        /// <summary>
+        /// Get the executable path, handling single-file applications correctly
+        /// </summary>
+        private string GetExecutablePath()
+        {
             try
             {
-                using (RegistryKey key = Registry.CurrentUser.OpenSubKey("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run"))
+                // For single-file applications, use Process.GetCurrentProcess().MainModule.FileName first
+                // This returns the actual .exe path instead of the .dll path
+                using (var process = System.Diagnostics.Process.GetCurrentProcess())
                 {
-                    if (key != null)
+                    string processPath = process.MainModule?.FileName;
+                    if (!string.IsNullOrEmpty(processPath) && processPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
                     {
-                        object value = key.GetValue("Taktis Lite DLP");
-                        return value != null;
+                        _logger?.LogEvent($"Executable path determined via process: {processPath}", "SettingsWindow");
+                        return processPath;
+                    }
+                }
+                
+                // Try Assembly.Location as fallback (works for normal deployments)
+                string assemblyLocation = System.Reflection.Assembly.GetExecutingAssembly().Location;
+                if (!string.IsNullOrEmpty(assemblyLocation) && assemblyLocation.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                {
+                    _logger?.LogEvent($"Executable path determined via assembly: {assemblyLocation}", "SettingsWindow");
+                    return assemblyLocation;
+                }
+                
+                // Final fallback: use AppContext.BaseDirectory + process name
+                string baseDir = System.AppContext.BaseDirectory;
+                string processName = System.Diagnostics.Process.GetCurrentProcess().ProcessName;
+                string fallbackPath = System.IO.Path.Combine(baseDir, processName + ".exe");
+                
+                if (System.IO.File.Exists(fallbackPath))
+                {
+                    _logger?.LogEvent($"Executable path determined via fallback: {fallbackPath}", "SettingsWindow");
+                    return fallbackPath;
+                }
+                
+                throw new InvalidOperationException("Unable to determine executable path using any method");
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error determining executable path: {ex.Message}", "SettingsWindow", LogLevel.Error);
+                throw;
+            }
+        }
+        
+        /// <summary>
+        /// Clean up legacy .dll startup entries from previous versions
+        /// </summary>
+        /// <param name="runKey">Open registry key for CurrentVersion\Run</param>
+        private void CleanupLegacyStartupEntries(RegistryKey runKey)
+        {
+            try
+            {
+                var valuesToRemove = new List<string>();
+                
+                // Find all values that point to TaktisLiteDLP.dll
+                foreach (string valueName in runKey.GetValueNames())
+                {
+                    try
+                    {
+                        object value = runKey.GetValue(valueName);
+                        if (value is string stringValue && 
+                            stringValue.ToLower().Contains("taktislitedlp.dll"))
+                        {
+                            valuesToRemove.Add(valueName);
+                            _logger?.LogEvent($"Found legacy .dll startup entry to remove: {valueName} = {stringValue}", "SettingsWindow");
+                        }
+                    }
+                    catch
+                    {
+                        // Skip values we can't read
+                    }
+                }
+                
+                // Remove the legacy entries
+                foreach (string valueName in valuesToRemove)
+                {
+                    try
+                    {
+                        runKey.DeleteValue(valueName, false);
+                        _logger?.LogEvent($"Removed legacy .dll startup entry: {valueName}", "SettingsWindow");
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger?.LogEvent($"Failed to remove legacy startup entry {valueName}: {ex.Message}", "SettingsWindow", LogLevel.Warning);
                     }
                 }
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Failed to check startup status: {ex.Message}", "Startup Error",
-                              MessageBoxButton.OK, MessageBoxImage.Warning);
+                _logger?.LogEvent($"Error during legacy startup entries cleanup: {ex.Message}", "SettingsWindow", LogLevel.Warning);
             }
-            return false;
+        }
+        
+        /// <summary>
+        /// Ensure the startup entry is approved by Windows (removes disabled StartupApproved entries)
+        /// </summary>
+        /// <param name="valueName">Name of the startup registry value</param>
+        private void EnsureStartupApproved(string valueName)
+        {
+            try
+            {
+                const string approvedKeyPath = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run";
+                
+                using (RegistryKey approvedKey = Registry.CurrentUser.OpenSubKey(approvedKeyPath, true))
+                {
+                    if (approvedKey != null)
+                    {
+                        try
+                        {
+                            object approvedValue = approvedKey.GetValue(valueName);
+                            if (approvedValue is byte[] bytes && bytes.Length > 0)
+                            {
+                                byte firstByte = bytes[0];
+                                if (firstByte == 0x03) // 0x03 = disabled
+                                {
+                                    _logger?.LogEvent($"Found disabled StartupApproved entry for {valueName}, removing to allow startup", "SettingsWindow");
+                                    approvedKey.DeleteValue(valueName, false);
+                                    _logger?.LogEvent($"Removed disabled StartupApproved entry: {valueName}", "SettingsWindow");
+                                }
+                                else if (firstByte == 0x02) // 0x02 = enabled
+                                {
+                                    _logger?.LogEvent($"StartupApproved entry for {valueName} is already enabled", "SettingsWindow");
+                                }
+                                else
+                                {
+                                    _logger?.LogEvent($"Unknown StartupApproved state for {valueName} (0x{firstByte:X}), removing to be safe", "SettingsWindow");
+                                    approvedKey.DeleteValue(valueName, false);
+                                }
+                            }
+                        }
+                        catch
+                        {
+                            // StartupApproved entry doesn't exist, which is fine
+                            _logger?.LogEvent($"No StartupApproved entry found for {valueName} - Windows will allow startup by default", "SettingsWindow");
+                        }
+                    }
+                }
+                
+                // Also clean up any old StartupApproved entries with legacy names
+                CleanupLegacyStartupApprovedEntries();
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error ensuring StartupApproved for {valueName}: {ex.Message}", "SettingsWindow", LogLevel.Warning);
+                // Don't throw - this is not critical for functionality
+            }
+        }
+        
+        /// <summary>
+        /// Clean up legacy StartupApproved entries that might prevent startup
+        /// </summary>
+        private void CleanupLegacyStartupApprovedEntries()
+        {
+            try
+            {
+                const string approvedKeyPath = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run";
+                string[] legacyNames = { "Taktis Lite DLP" }; // Add other legacy names if needed
+                
+                using (RegistryKey approvedKey = Registry.CurrentUser.OpenSubKey(approvedKeyPath, true))
+                {
+                    if (approvedKey != null)
+                    {
+                        foreach (string legacyName in legacyNames)
+                        {
+                            try
+                            {
+                                object approvedValue = approvedKey.GetValue(legacyName);
+                                if (approvedValue != null)
+                                {
+                                    _logger?.LogEvent($"Removing legacy StartupApproved entry: {legacyName}", "SettingsWindow");
+                                    approvedKey.DeleteValue(legacyName, false);
+                                }
+                            }
+                            catch
+                            {
+                                // Entry doesn't exist, ignore
+                            }
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error cleaning up legacy StartupApproved entries: {ex.Message}", "SettingsWindow", LogLevel.Warning);
+            }
         }
         
         #endregion

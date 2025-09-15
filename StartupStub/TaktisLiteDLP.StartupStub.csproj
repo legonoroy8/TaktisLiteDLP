@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net6.0-windows</TargetFramework>
+    <UseWindowsDesktopSdk>true</UseWindowsDesktopSdk>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationManifest>stub.manifest</ApplicationManifest>
+    <PublishSingleFile>true</PublishSingleFile>
+    <SelfContained>true</SelfContained>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <PublishTrimmed>false</PublishTrimmed>
+    <AssemblyTitle>Taktis Lite DLP Startup Stub</AssemblyTitle>
+    <AssemblyDescription>Startup Apps visibility stub for Taktis Lite DLP</AssemblyDescription>
+    <AssemblyCompany>Taktis</AssemblyCompany>
+    <AssemblyProduct>Taktis Lite DLP</AssemblyProduct>
+    <Copyright>Copyright © Taktis</Copyright>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <FileVersion>1.0.0.0</FileVersion>
+  </PropertyGroup>
+
+</Project>

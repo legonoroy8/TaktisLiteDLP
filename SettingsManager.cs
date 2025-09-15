@@ -361,6 +361,80 @@ namespace TaktisLiteDLP
             }
         }
         
+        /// <summary>
+        /// Gets or sets whether USB transfer prevention is enabled
+        /// </summary>
+        public bool UsbTransferPrevention
+        {
+            get
+            {
+                lock (_lockObject)
+                {
+                    return _currentSettings.UsbTransferPrevention;
+                }
+            }
+            set
+            {
+                lock (_lockObject)
+                {
+                    if (_currentSettings.UsbTransferPrevention != value)
+                    {
+                        var oldValue = _currentSettings.UsbTransferPrevention;
+                        _currentSettings.UsbTransferPrevention = value;
+                        
+                        _logger?.LogEvent($"UsbTransferPrevention changed from {oldValue} to {value}", "SettingsManager");
+                        
+                        SettingsChanged?.Invoke(this, new SettingsChangedEventArgs
+                        {
+                            SettingName = "UsbTransferPrevention",
+                            OldValue = oldValue,
+                            NewValue = value,
+                            RequiresRestart = true
+                        });
+                        
+                        SaveSettings();
+                    }
+                }
+            }
+        }
+        
+        /// <summary>
+        /// Gets or sets whether Bluetooth transfer prevention is enabled
+        /// </summary>
+        public bool BluetoothTransferPrevention
+        {
+            get
+            {
+                lock (_lockObject)
+                {
+                    return _currentSettings.BluetoothTransferPrevention;
+                }
+            }
+            set
+            {
+                lock (_lockObject)
+                {
+                    if (_currentSettings.BluetoothTransferPrevention != value)
+                    {
+                        var oldValue = _currentSettings.BluetoothTransferPrevention;
+                        _currentSettings.BluetoothTransferPrevention = value;
+                        
+                        _logger?.LogEvent($"BluetoothTransferPrevention changed from {oldValue} to {value}", "SettingsManager");
+                        
+                        SettingsChanged?.Invoke(this, new SettingsChangedEventArgs
+                        {
+                            SettingName = "BluetoothTransferPrevention",
+                            OldValue = oldValue,
+                            NewValue = value,
+                            RequiresRestart = true
+                        });
+                        
+                        SaveSettings();
+                    }
+                }
+            }
+        }
+        
         #endregion
         
         #region Public Methods - Settings Management
@@ -1097,6 +1171,10 @@ namespace TaktisLiteDLP
         public bool CloseToTray { get; set; } = true; // Close to tray vs. actual exit
         public bool ShowTrayOnStartup { get; set; } = true;
         
+        // Device Transfer Prevention settings
+        public bool UsbTransferPrevention { get; set; } = true;
+        public bool BluetoothTransferPrevention { get; set; } = true;
+        
         /// <summary>
         /// Creates a deep copy of the settings
         /// </summary>
@@ -1125,7 +1203,11 @@ namespace TaktisLiteDLP
                 ShowTrayNotifications = this.ShowTrayNotifications,
                 StartMinimizedToTray = this.StartMinimizedToTray,
                 CloseToTray = this.CloseToTray,
-                ShowTrayOnStartup = this.ShowTrayOnStartup
+                ShowTrayOnStartup = this.ShowTrayOnStartup,
+                
+                // Device Transfer Prevention settings
+                UsbTransferPrevention = this.UsbTransferPrevention,
+                BluetoothTransferPrevention = this.BluetoothTransferPrevention
             };
         }
     }

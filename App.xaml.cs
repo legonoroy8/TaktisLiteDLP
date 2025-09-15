@@ -4,6 +4,7 @@ using System.Threading;
 using System.Windows;
 using System.IO;
 using System;
+using System.Linq;
 
 namespace TaktisLiteDLP
 {
@@ -39,21 +40,32 @@ namespace TaktisLiteDLP
         /// Application startup event handler
         /// Called when the application starts up
         /// Issue #3: Implements single instance logic
+        /// Enhanced: Added command line argument processing for --autorun
         /// </summary>
         /// <param name="e">Startup event arguments</param>
         protected override void OnStartup(StartupEventArgs e)
         {
+            // Check for autorun argument before any other processing
+            bool isAutorun = e.Args != null && e.Args.Any(arg => 
+                string.Equals(arg, "--autorun", StringComparison.OrdinalIgnoreCase));
+            
+            // Log startup mode for debugging
+            System.Diagnostics.Debug.WriteLine($"TaktisLiteDLP starting - Autorun mode: {isAutorun}");
+            
             // Issue #3: Check for single instance before proceeding
             if (!CheckSingleInstance())
             {
-                // Another instance is already running
-                MessageBox.Show(
-                    "TaktisLite DLP is already running.\n\n" +
-                    "Only one instance of the application can run at a time for security reasons.\n\n" +
-                    "Please check your system tray or taskbar for the running instance.",
-                    "Application Already Running",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Information);
+                if (!isAutorun)
+                {
+                    // Only show message for manual launches, not autorun to avoid startup popup
+                    MessageBox.Show(
+                        "TaktisLite DLP is already running.\n\n" +
+                        "Only one instance of the application can run at a time for security reasons.\n\n" +
+                        "Please check your system tray or taskbar for the running instance.",
+                        "Application Already Running",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Information);
+                }
                     
                 // Shutdown this instance
                 Shutdown(0);
@@ -68,6 +80,14 @@ namespace TaktisLiteDLP
             // Check if initial setup has been completed
             if (!IsSetupCompleted())
             {
+                if (isAutorun)
+                {
+                    // During autorun, if setup isn't complete, just exit silently
+                    // This prevents setup dialogs from appearing during system startup
+                    System.Diagnostics.Debug.WriteLine("Setup not completed - exiting autorun silently");
+                    Shutdown(0);
+                    return;
+                }
                 // Show setup UI instead of main window
                 ShowSetupUI();
             }
@@ -75,6 +95,13 @@ namespace TaktisLiteDLP
             {
                 // Normal startup - show main window
                 StartupUri = new Uri("MainWindow.xaml", UriKind.Relative);
+                
+                // Store autorun flag for MainWindow to use
+                if (isAutorun)
+                {
+                    Application.Current.Properties["IsAutorun"] = true;
+                    System.Diagnostics.Debug.WriteLine("Autorun flag set for MainWindow");
+                }
             }
         }
 
@@ -192,12 +219,30 @@ namespace TaktisLiteDLP
         /// Application exit event handler
         /// Called when the application is shutting down
         /// Issue #3: Cleanup single instance mutex
+        /// Fixed: Ensure proper cleanup of all MainWindow components via PerformCompleteCleanup
         /// </summary>
         /// <param name="e">Exit event arguments</param>
         protected override void OnExit(ExitEventArgs e)
         {
             try
             {
+                // Perform complete cleanup on MainWindow if it exists
+                // This ensures all background services, hooks, and monitoring are properly disposed
+                if (MainWindow is TaktisLiteDLP.MainWindow mainWindow)
+                {
+                    try
+                    {
+                        // Call PerformCompleteCleanup synchronously to ensure cleanup completes before exit
+                        // Use Wait with timeout to prevent hanging during shutdown
+                        mainWindow.PerformCompleteCleanup().Wait(TimeSpan.FromSeconds(10));
+                    }
+                    catch (Exception cleanupEx)
+                    {
+                        // Log cleanup error but don't prevent shutdown
+                        System.Diagnostics.Debug.WriteLine($"Error during MainWindow cleanup: {cleanupEx.Message}");
+                    }
+                }
+                
                 // Issue #3: Clean up the single instance mutex
                 if (_singleInstanceMutex != null)
                 {
@@ -210,10 +255,7 @@ namespace TaktisLiteDLP
             {
                 // Ignore cleanup errors to prevent application exit issues
             }
-            
-            // Cleanup code can go here
-            // For example: dispose resources, save settings, etc.
-            
+            // Call base cleanup
             base.OnExit(e);
         }
     }

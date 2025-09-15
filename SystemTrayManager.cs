@@ -281,11 +281,13 @@ namespace TaktisLiteDLP
                     
                     _mainWindow.Dispatcher.Invoke(() =>
                     {
+                        // Use null owner if main window is hidden to ensure dialog visibility
+                        Window? dialogOwner = _mainWindow.IsVisible ? _mainWindow : null;
                         passwordVerified = PasswordPromptDialog.PromptForPassword(
                             "Exit Taktis Lite DLP from system tray", 
                             "System", 
                             _settingsManager, 
-                            _mainWindow);
+                            dialogOwner);
                     });
                     
                     if (!passwordVerified)
@@ -319,10 +321,29 @@ namespace TaktisLiteDLP
                 // Trigger the ExitApplicationRequested event to notify MainWindow
                 ExitApplicationRequested?.Invoke(this, EventArgs.Empty);
                 
-                // Close main window which will trigger proper cleanup
+                // Ensure proper application shutdown
                 _mainWindow.Dispatcher.Invoke(() =>
                 {
-                    _mainWindow.Close();
+                    try
+                    {
+                        // If main window is visible or has been shown, close it normally
+                        if (_mainWindow.IsVisible || _mainWindow.IsLoaded)
+                        {
+                            _mainWindow.Close();
+                        }
+                        else
+                        {
+                            // If main window was never shown, directly shutdown the application
+                            _logger?.LogEvent("Main window never shown - performing direct application shutdown", "SystemTrayManager");
+                            Application.Current.Shutdown();
+                        }
+                    }
+                    catch (Exception shutdownEx)
+                    {
+                        _logger?.LogEvent($"Error during normal shutdown, forcing exit: {shutdownEx.Message}", "SystemTrayManager", LogLevel.Warning);
+                        // Force shutdown if normal close fails
+                        Application.Current.Shutdown();
+                    }
                 });
             }
             catch (Exception ex)
@@ -358,6 +379,133 @@ namespace TaktisLiteDLP
             catch (Exception ex)
             {
                 _logger?.LogEvent($"Error updating protection status: {ex.Message}", "SystemTrayManager", LogLevel.Error);
+            }
+        }
+
+        /// <summary>
+        /// Updates the tray manager with new settings dynamically
+        /// </summary>
+        /// <param name="newSettings">Updated settings from SettingsManager</param>
+        public void UpdateTraySettings(TaktisSettings newSettings)
+        {
+            try
+            {
+                _logger?.LogEvent("Updating tray settings dynamically", "SystemTrayManager");
+                
+                // Update notification behavior
+                UpdateNotificationSettings(newSettings.ShowTrayNotifications);
+                
+                // Note: MinimizeToTray and CloseToTray are handled by MainWindow
+                // This method ensures SystemTrayManager stays in sync with current settings
+                
+                _logger?.LogEvent("Tray settings updated successfully", "SystemTrayManager");
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error updating tray settings: {ex.Message}", "SystemTrayManager", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Updates notification settings dynamically
+        /// </summary>
+        /// <param name="enabled">Whether notifications should be enabled</param>
+        public void UpdateNotificationSettings(bool enabled)
+        {
+            try
+            {
+                // The notification setting is checked in ShowNotification() method
+                // This method is for logging and potential future notification manager updates
+                _logger?.LogEvent($"Notification settings updated - enabled: {enabled}", "SystemTrayManager");
+                
+                // If we want to immediately reflect this change, we can update notification manager
+                if (_notificationManager != null && !enabled)
+                {
+                    // Clear any pending notifications when disabled
+                    // This would require additional methods in TrayNotificationManager
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error updating notification settings: {ex.Message}", "SystemTrayManager", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Enables tray integration if currently disabled
+        /// </summary>
+        public void EnableTrayIntegration()
+        {
+            try
+            {
+                if (_notifyIcon == null)
+                {
+                    _logger?.LogEvent("Enabling tray integration - reinitializing components", "SystemTrayManager");
+                    InitializeSystemTray();
+                }
+                
+                ShowTrayIcon();
+                _logger?.LogEvent("Tray integration enabled successfully", "SystemTrayManager");
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error enabling tray integration: {ex.Message}", "SystemTrayManager", LogLevel.Error);
+                throw; // Re-throw so MainWindow can handle the error
+            }
+        }
+        
+        /// <summary>
+        /// Disables tray integration completely
+        /// </summary>
+        public void DisableTrayIntegration()
+        {
+            try
+            {
+                _logger?.LogEvent("Disabling tray integration", "SystemTrayManager");
+                
+                HideTrayIcon();
+                
+                // Dispose of tray components but keep the manager alive
+                if (_notifyIcon != null)
+                {
+                    _notifyIcon.Visible = false;
+                    _notifyIcon.MouseClick -= OnTrayIconClick;
+                    _notifyIcon.MouseDoubleClick -= OnTrayIconDoubleClick;
+                    _notifyIcon.Dispose();
+                    _notifyIcon = null;
+                }
+                
+                _contextMenu?.Dispose();
+                _contextMenu = null;
+                
+                _logger?.LogEvent("Tray integration disabled successfully", "SystemTrayManager");
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error disabling tray integration: {ex.Message}", "SystemTrayManager", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Reloads the tray configuration based on current settings
+        /// </summary>
+        public void ReloadConfiguration()
+        {
+            try
+            {
+                _logger?.LogEvent("Reloading tray configuration", "SystemTrayManager");
+                
+                // Update context menu state
+                var isProtected = _settingsManager.MasterSwitchEnabled;
+                var isWindowVisible = _mainWindow.IsVisible && _mainWindow.WindowState != WindowState.Minimized;
+                
+                _contextMenu?.UpdateMenuState(isProtected, isWindowVisible);
+                
+                _logger?.LogEvent("Tray configuration reloaded successfully", "SystemTrayManager");
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error reloading tray configuration: {ex.Message}", "SystemTrayManager", LogLevel.Error);
             }
         }
 

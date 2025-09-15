@@ -361,7 +361,7 @@ namespace TaktisLiteDLP
                     try
                     {
                         // Find and invoke the settings button click
-                        var settingsWindow = new SettingsWindow();
+                        var settingsWindow = new SettingsWindow(_logger);
                         settingsWindow.Owner = _mainWindow;
                         settingsWindow.ShowDialog();
                     }
