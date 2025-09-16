@@ -8,6 +8,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Xml.Linq;
 using Microsoft.Win32;
 using WinForms = System.Windows.Forms;
 
@@ -1542,6 +1543,7 @@ namespace TaktisLiteDLP
         
         /// <summary>
         /// Check if the elevated startup task exists and is properly configured
+        /// Uses XML parsing for robust, locale-independent detection
         /// </summary>
         /// <returns>True if task exists and is enabled with logon trigger</returns>
         private bool IsElevatedStartupTaskEnabled()
@@ -1551,28 +1553,55 @@ namespace TaktisLiteDLP
                 var psi = new ProcessStartInfo
                 {
                     FileName = "schtasks.exe",
-                    Arguments = $"/Query /TN \"{StartupTaskName}\" /V /FO LIST",
+                    Arguments = $"/Query /TN \"{StartupTaskName}\" /XML",
                     UseShellExecute = false,
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
                     CreateNoWindow = true
                 };
-        
+
                 using var p = Process.Start(psi);
-                string output = p?.StandardOutput.ReadToEnd() ?? "";
+                string xml = p?.StandardOutput.ReadToEnd() ?? "";
+                string err = p?.StandardError.ReadToEnd() ?? "";
                 p?.WaitForExit();
-        
-                bool exists = p?.ExitCode == 0;
-                if (!exists) return false;
-        
-                bool disabled = output.IndexOf("Disabled", StringComparison.OrdinalIgnoreCase) >= 0;
-                bool hasLogonTrigger = output.IndexOf("Triggers:", StringComparison.OrdinalIgnoreCase) >= 0
-                                       && output.IndexOf("At log on", StringComparison.OrdinalIgnoreCase) >= 0;
-        
-                return exists && !disabled && hasLogonTrigger;
+
+                if (p?.ExitCode != 0 || string.IsNullOrWhiteSpace(xml))
+                {
+                    _logger?.LogEvent($"Task XML query failed or task not found. Exit={p?.ExitCode}. Err={err}", "SettingsWindow");
+                    return false; // No task = not enabled
+                }
+
+                var doc = XDocument.Parse(xml);
+                var ns = (XNamespace)"http://schemas.microsoft.com/windows/2004/02/mit/task";
+
+                // Task Settings.Enabled (defaults to true if missing)
+                bool settingsEnabled = doc.Root?
+                    .Element(ns + "Settings")?
+                    .Element(ns + "Enabled")?.Value?.Equals("true", StringComparison.OrdinalIgnoreCase) ?? true;
+
+                // At least one LogonTrigger present…
+                var logonTriggers = doc.Descendants(ns + "LogonTrigger").ToList();
+                bool hasLogonTrigger = logonTriggers.Any();
+
+                // …and that LogonTrigger is enabled (its own <Enabled> defaults to true if missing)
+                bool anyLogonEnabled = logonTriggers.Any(t =>
+                {
+                    var e = t.Element(ns + "Enabled")?.Value;
+                    return !string.Equals(e, "false", StringComparison.OrdinalIgnoreCase);
+                });
+
+                bool result = settingsEnabled && hasLogonTrigger && anyLogonEnabled;
+
+                _logger?.LogEvent(
+                    $"Task '{StartupTaskName}' status (XML): settingsEnabled={settingsEnabled}, " +
+                    $"hasLogonTrigger={hasLogonTrigger}, anyLogonEnabled={anyLogonEnabled}, result={result}",
+                    "SettingsWindow");
+
+                return result;
             }
-            catch
+            catch (Exception ex)
             {
+                _logger?.LogEvent($"Exception reading task XML: {ex.Message}", "SettingsWindow", LogLevel.Error);
                 return false;
             }
         }
