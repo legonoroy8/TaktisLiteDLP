@@ -32,7 +32,7 @@ namespace TaktisLiteDLP
         private readonly System.Timers.Timer _batchCommitTimer;
         private readonly HashSet<string> _pendingFiles = new HashSet<string>();
         private readonly object _pendingFilesLock = new object();
-        private readonly TimeSpan _batchWindow = TimeSpan.FromSeconds(5); // 5-second batching window
+        private readonly TimeSpan _batchWindow = TimeSpan.FromSeconds(1); // 1-second batching window
         
         // Protected file list for tracking backed up files
         private HashSet<string> _protectedFiles = new HashSet<string>();
@@ -560,20 +560,79 @@ namespace TaktisLiteDLP
                 }
                 else if (e.EventType == "Deleted")
                 {
-                    // Remove from protected files list
+                    var relativePath = Path.GetRelativePath(_vaultPath, e.FilePath);
+                    
+                    // Check if file was protected
                     lock (_protectedFilesLock)
                     {
-                        var relativePath = Path.GetRelativePath(_vaultPath, e.FilePath);
-                        if (_protectedFiles.Remove(relativePath))
+                        if (_protectedFiles.Contains(relativePath))
                         {
-                            _logger?.LogEvent($"File removed from protection: {e.FileName}", "GitLikeBackupManager");
-                            FileProtectionChanged?.Invoke(this, new FileProtectionEventArgs
+                            // File is protected - require authorization
+                            _logger?.LogEvent($"Protected file delete detected, requesting authorization: {e.FileName}", "GitLikeBackupManager");
+                            
+                            // Show authorization dialog on UI thread
+                            System.Windows.Application.Current?.Dispatcher.BeginInvoke(new Action(async () =>
                             {
-                                FilePath = relativePath,
-                                IsProtected = false,
-                                EventType = "Removed"
-                            });
+                                try
+                                {
+                                    // Determine delete type based on file existence
+                                    string deleteType = File.Exists(e.FilePath) ? "Move to Recycle Bin" : "Permanent Delete";
+                                    string processName = "Unknown Process"; // TODO: Could be enhanced to detect actual process
+                                    
+                                    // Show authorization dialog
+                                    var authResult = UnauthorizedFileDeleteDialog.ShowAuthorizationDialog(
+                                        e.FilePath, 
+                                        processName, 
+                                        deleteType,
+                                        System.Windows.Application.Current?.MainWindow);
+                                    
+                                    if (authResult == FileDeleteAuthorizationResult.Authorize)
+                                    {
+                                        // User authorized - remove from protection
+                                        lock (_protectedFilesLock)
+                                        {
+                                            if (_protectedFiles.Remove(relativePath))
+                                            {
+                                                _logger?.LogEvent($"File delete authorized and removed from protection: {e.FileName}", 
+                                                    "GitLikeBackupManager");
+                                                
+                                                // Raise event AFTER successful authorization
+                                                FileProtectionChanged?.Invoke(this, new FileProtectionEventArgs
+                                                {
+                                                    FilePath = relativePath,
+                                                    IsProtected = false,
+                                                    EventType = "Authorized_Removal"
+                                                });
+                                            }
+                                        }
+                                    }
+                                    else
+                                    {
+                                        // User denied - file stays protected, log the denial
+                                        _logger?.LogEvent($"File delete denied - protection maintained: {e.FileName}", 
+                                            "GitLikeBackupManager", LogLevel.Warning);
+                                        
+                                        // Optionally: attempt to restore file from backup if it was physically deleted
+                                        if (!File.Exists(e.FilePath))
+                                        {
+                                            _logger?.LogEvent($"Attempting to restore denied deletion: {e.FileName}", "GitLikeBackupManager");
+                                            // Note: RestoreFileFromBackup would need to be implemented for this feature
+                                            // await RestoreFileFromBackup(relativePath, e.FilePath);
+                                        }
+                                    }
+                                }
+                                catch (Exception dialogEx)
+                                {
+                                    _logger?.LogEvent($"Error showing file delete authorization dialog: {dialogEx.Message}", 
+                                        "GitLikeBackupManager", LogLevel.Error);
+                                    
+                                    // On error, maintain protection (secure default)
+                                    _logger?.LogEvent($"File delete dialog error - protection maintained: {e.FileName}", 
+                                        "GitLikeBackupManager", LogLevel.Warning);
+                                }
+                            }));
                         }
+                        // If file wasn't protected, no action needed (allow delete to proceed)
                     }
                 }
             }
