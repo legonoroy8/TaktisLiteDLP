@@ -69,6 +69,8 @@ namespace Taktis_Lite_DLP
         
         private const uint EVENT_OBJECT_INVOKED = 0x8013;
         private const uint EVENT_OBJECT_SELECTION = 0x8006;
+        private const uint EVENT_OBJECT_FOCUS = 0x8005;
+        private const uint EVENT_OBJECT_SELECTIONADD = 0x8007;
         private const uint EVENT_SYSTEM_MENUPOPUPSTART = 0x0006;
         private const uint EVENT_SYSTEM_MENUPOPUPEND = 0x0007;
         private const uint WINEVENT_OUTOFCONTEXT = 0x0000;
@@ -78,6 +80,8 @@ namespace Taktis_Lite_DLP
         // MSAA role constants
         private const int ROLE_SYSTEM_MENUITEM = 0x0C; // 12
         private const int ROLE_SYSTEM_SEPARATOR = 0x15; // 21
+        private const int ROLE_SYSTEM_PUSHBUTTON = 0x2B; // 43 - Standard buttons
+        private const int ROLE_SYSTEM_SPLITBUTTON = 0x3E; // 62 - Split/dropdown buttons
         private const int CHILDID_SELF = 0; // self object
         
         // Combined hook flags for better filtering
@@ -85,6 +89,30 @@ namespace Taktis_Lite_DLP
         
         private delegate void WinEventDelegate(IntPtr hWinEventHook, uint eventType, IntPtr hwnd, 
             int idObject, int idChild, uint dwEventThread, uint dwmsEventTime);
+        
+        // --- Mouse hook (Method 1) ---
+        private const int WH_MOUSE_LL = 14;
+        private const int WM_LBUTTONDOWN = 0x0201;
+        private const int WM_LBUTTONUP   = 0x0202;
+
+        private delegate IntPtr LowLevelMouseProc(int nCode, IntPtr wParam, IntPtr lParam);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct POINT { public int x; public int y; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MSLLHOOKSTRUCT
+        {
+            public POINT pt;
+            public uint mouseData;
+            public uint flags;
+            public uint time;
+            public IntPtr dwExtraInfo;
+        }
+        
+        // Mouse hook P/Invoke (overload for LowLevelMouseProc)
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern IntPtr SetWindowsHookEx(int idHook, LowLevelMouseProc lpfn, IntPtr hMod, uint dwThreadId);
         
         // Add DefaultAction (optional but useful)
         [ComImport]
@@ -104,6 +132,15 @@ namespace Taktis_Lite_DLP
         [DllImport("user32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool AddClipboardFormatListener(IntPtr hwnd);
+        
+        // P/Invokes for mouse hook message pump
+        [DllImport("user32.dll")] static extern sbyte GetMessage(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax);
+        [DllImport("user32.dll")] static extern bool TranslateMessage(ref MSG lpMsg);
+        [DllImport("user32.dll")] static extern IntPtr DispatchMessage(ref MSG lpMsg);
+        [DllImport("user32.dll")] static extern bool PostThreadMessage(uint idThread, uint Msg, UIntPtr wParam, IntPtr lParam);
+        [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+        [StructLayout(LayoutKind.Sequential)] struct MSG { public IntPtr hwnd; public uint message; public UIntPtr wParam; public IntPtr lParam; public uint time; public POINT pt; }
+        private const uint WM_QUIT = 0x0012;
 
         [DllImport("user32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
@@ -124,6 +161,9 @@ namespace Taktis_Lite_DLP
 
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool CloseHandle(IntPtr hObject);
+        
+        [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+        private static extern IntPtr GetModuleHandle(string lpModuleName);
 
         // Windows API functions for keyboard hook
         [DllImport("user32.dll", SetLastError = true)]
@@ -147,6 +187,10 @@ namespace Taktis_Lite_DLP
 
         [DllImport("user32.dll", CharSet = CharSet.Auto, SetLastError = true)]
         private static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+        
+        // DPI-related APIs for HiDPI hit-test conversion
+        [DllImport("user32.dll")]
+        private static extern uint GetDpiForWindow(IntPtr hWnd);
 
         private const uint PROCESS_QUERY_INFORMATION = 0x0400;
         private const uint PROCESS_VM_READ = 0x0010;
@@ -196,10 +240,6 @@ namespace Taktis_Lite_DLP
         private AutomationEventHandler _menuOpenHandler;
         private AutomationEventHandler _menuCloseHandler;
         private AutomationFocusChangedEventHandler _focusChangeHandler;
-        private bool _uiaInvokeSubscribed;
-        private bool _uiaSelectionSubscribed;
-        private bool _uiaMenuSubscribed;
-        private bool _uiaFocusSubscribed;
         private DateTime _lastPasteInvoke = DateTime.MinValue;
         private readonly TimeSpan _invokeDebounce = TimeSpan.FromMilliseconds(300);
         
@@ -208,8 +248,14 @@ namespace Taktis_Lite_DLP
         private IntPtr _winEventHookSelection = IntPtr.Zero;
         private IntPtr _winEventHookMenuStart = IntPtr.Zero;
         private IntPtr _winEventHookMenuEnd = IntPtr.Zero;
+        private IntPtr _winEventHookFocus = IntPtr.Zero;
+        private IntPtr _winEventHookSelectionAdd = IntPtr.Zero;
         private WinEventDelegate _winEventDelegate;
         private bool _winEventHooksInstalled = false;
+        
+        // Step 2: STA worker for MSAA event processing
+        private BlockingCollection<(uint evt, IntPtr hwnd, int idObj, int idChild, uint t)>? _msaaQ;
+        private Thread? _msaaSta;
         
         
         // "Focus -> Enter" assist for menus that don't raise Invoke
@@ -228,6 +274,14 @@ namespace Taktis_Lite_DLP
         // MSAA debounce fields
         private readonly TimeSpan _msaaDebounce = TimeSpan.FromMilliseconds(350);
         private DateTime _lastMsaaFire = DateTime.MinValue;
+        
+        // Cross-method paste debounce to unify B.1/B.2 and avoid double alerts
+        private DateTime _lastPasteIntent = DateTime.MinValue;
+        private readonly TimeSpan _pasteIntentDebounce = TimeSpan.FromMilliseconds(300);
+        
+        // Long-lived UIA event thread to keep COM apartment alive
+        private Thread? _uiaEvtThread;
+        private System.Windows.Threading.Dispatcher? _uiaEvtDispatcher;
         
         // Enhanced paste detection patterns with regex support and multilingual coverage
         private static readonly System.Text.RegularExpressions.Regex[] _pasteNameRegexes = {
@@ -256,6 +310,23 @@ namespace Taktis_Lite_DLP
             new System.Text.RegularExpressions.Regex(@"shift\+insert", System.Text.RegularExpressions.RegexOptions.IgnoreCase),
             new System.Text.RegularExpressions.Regex(@"ctrl\+shift\+v", System.Text.RegularExpressions.RegexOptions.IgnoreCase)
         };
+
+        // Mouse hook fields for left-click paste button detection
+        private IntPtr _mouseHook = IntPtr.Zero;
+        private LowLevelMouseProc _mouseProc;
+        private bool _mouseHookInstalled = false;
+private readonly TimeSpan _leftClickWindow = TimeSpan.FromMilliseconds(500); // Shorter window for precise hit-test
+        private DateTime _lastLButtonDownAt = DateTime.MinValue;
+        private DateTime _lastLButtonUpAt = DateTime.MinValue;
+        private POINT _lastLButtonUpPt;
+        private Thread? _uiaHitTestSta;
+        private BlockingCollection<(POINT pt, DateTime at)>? _hitQueue;
+        private volatile bool _hitWorkerRunning = false;
+        
+        // Dedicated mouse hook thread and sync
+        private Thread? _mouseHookThread;
+        private AutoResetEvent _mouseReady = new(false);
+        private uint _mouseHookThreadId;
 
         // Events
         public event EventHandler<ClipboardViolationEventArgs>? ClipboardViolationDetected;
@@ -363,6 +434,10 @@ namespace Taktis_Lite_DLP
                 
                 // Start paste button detection (Phase 1-B)
                 StartPasteButtonDetection();
+                
+                // Install mouse hook and start UIA hit-test worker for enhanced paste detection (Method 1)
+                InstallMouseHook();
+                StartUiaHitTestWorker();
 
                 _isMonitoring = true;
                 _logger?.LogEvent("ClipboardWatcher monitoring, screenshot prevention, and paste button detection started successfully", "ClipboardWatcher");
@@ -391,6 +466,10 @@ namespace Taktis_Lite_DLP
                 
                 // Stop paste button detection
                 StopPasteButtonDetection();
+                
+                // Cleanup mouse hook and UIA hit-test worker for enhanced paste detection (Method 1)
+                UninstallMouseHook();
+                StopUiaHitTestWorker();
                 
                 _isMonitoring = false;
                 _logger?.LogEvent("ClipboardWatcher monitoring, screenshot prevention, and paste button detection stopped", "ClipboardWatcher");
@@ -507,139 +586,106 @@ namespace Taktis_Lite_DLP
         
         /// <summary>
         /// Starts UI Automation event handlers for multiple paste-related events.
+        /// Creates a long-lived STA thread with message pump to keep UIA subscriptions alive.
+        /// Uses CacheRequest to cache properties at subscription time to avoid ElementNotAvailableException.
         /// </summary>
         private void StartUiaEventHandlers()
         {
-            var staThread = new Thread(() =>
+            if (_uiaEvtThread != null) return;
+
+            _uiaEvtThread = new Thread(() =>
             {
+                System.Windows.Threading.Dispatcher.CurrentDispatcher.VerifyAccess();
+                _uiaEvtDispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+
                 try
                 {
-                    // InvokePattern events (original)
-                    if (!_uiaInvokeSubscribed)
+                    // register all handlers on this STA
+                    _pasteInvokeHandler    = OnUiaPasteInvoked;
+                    _pasteSelectionHandler = OnUiaPasteSelection;
+                    _menuOpenHandler       = OnMenuOpened;
+                    _menuCloseHandler      = OnMenuClosed;
+                    _focusChangeHandler    = OnAutomationFocusChanged;
+
+                    // Create cache request to cache properties at subscription time
+                    var cr = new CacheRequest();
+                    cr.Add(AutomationElement.NameProperty);
+                    cr.Add(AutomationElement.AutomationIdProperty);
+                    cr.Add(AutomationElement.ControlTypeProperty);
+                    cr.Add(AutomationElement.AcceleratorKeyProperty);
+                    cr.Add(AutomationElement.AccessKeyProperty);
+                    cr.Add(AutomationElement.HelpTextProperty);
+                    cr.TreeScope = TreeScope.Element;
+
+                    using (cr.Activate())
                     {
-                        _pasteInvokeHandler = OnUiaPasteInvoked;
                         Automation.AddAutomationEventHandler(
-                            InvokePattern.InvokedEvent,
-                            AutomationElement.RootElement,
-                            TreeScope.Subtree,
-                            _pasteInvokeHandler);
-                        _uiaInvokeSubscribed = true;
-                        _logger?.LogEvent("UIA InvokePattern event handler started", "ClipboardWatcher");
-                    }
-                    
-                    // SelectionItemPattern events (for menu items)
-                    if (!_uiaSelectionSubscribed)
-                    {
-                        _pasteSelectionHandler = OnUiaPasteSelection;
+                            InvokePattern.InvokedEvent, AutomationElement.RootElement, TreeScope.Subtree, _pasteInvokeHandler);
+
                         Automation.AddAutomationEventHandler(
-                            SelectionItemPattern.ElementSelectedEvent,
-                            AutomationElement.RootElement,
-                            TreeScope.Subtree,
-                            _pasteSelectionHandler);
-                        _uiaSelectionSubscribed = true;
-                        _logger?.LogEvent("UIA SelectionItemPattern event handler started", "ClipboardWatcher");
-                    }
-                    
-                    // Menu events
-                    if (!_uiaMenuSubscribed)
-                    {
-                        _menuOpenHandler = OnMenuOpened;
-                        _menuCloseHandler = OnMenuClosed;
+                            SelectionItemPattern.ElementSelectedEvent, AutomationElement.RootElement, TreeScope.Subtree, _pasteSelectionHandler);
+
                         Automation.AddAutomationEventHandler(
-                            AutomationElement.MenuOpenedEvent,
-                            AutomationElement.RootElement,
-                            TreeScope.Subtree,
-                            _menuOpenHandler);
+                            AutomationElement.MenuOpenedEvent, AutomationElement.RootElement, TreeScope.Subtree, _menuOpenHandler);
+
                         Automation.AddAutomationEventHandler(
-                            AutomationElement.MenuClosedEvent,
-                            AutomationElement.RootElement,
-                            TreeScope.Subtree,
-                            _menuCloseHandler);
-                        _uiaMenuSubscribed = true;
-                        _logger?.LogEvent("UIA Menu event handlers started", "ClipboardWatcher");
-                    }
-                    
-                    // Focus change events
-                    if (!_uiaFocusSubscribed)
-                    {
-                        _focusChangeHandler = OnAutomationFocusChanged;
+                            AutomationElement.MenuClosedEvent, AutomationElement.RootElement, TreeScope.Subtree, _menuCloseHandler);
+
                         Automation.AddAutomationFocusChangedEventHandler(_focusChangeHandler);
-                        _uiaFocusSubscribed = true;
-                        _logger?.LogEvent("UIA FocusChanged event handler started", "ClipboardWatcher");
                     }
+
+                    _logger?.LogEvent("UIA event handlers registered with cached properties (long-lived STA).", "ClipboardWatcher");
                 }
                 catch (Exception ex)
                 {
-                    _logger?.LogEvent($"Error starting UIA event handlers: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+                    _logger?.LogEvent($"Error starting UIA handlers: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
                 }
+
+                // keep this apartment alive
+                System.Windows.Threading.Dispatcher.Run();
             })
-            {
-                IsBackground = true
-            };
-            staThread.SetApartmentState(ApartmentState.STA);
-            staThread.Start();
-            staThread.Join();
+            { IsBackground = true, Name = "UIA-Event-STA" };
+            _uiaEvtThread.SetApartmentState(ApartmentState.STA);
+            _uiaEvtThread.Start();
         }
         
         /// <summary>
-        /// Stops UI Automation event handlers.
+        /// Stops UI Automation event handlers by shutting down the long-lived STA thread.
         /// </summary>
         private void StopUiaEventHandlers()
         {
-            var staThread = new Thread(() =>
+            if (_uiaEvtDispatcher == null) return;
+
+            _uiaEvtDispatcher.Invoke(() =>
             {
                 try
                 {
-                    if (_uiaInvokeSubscribed)
-                    {
-                        Automation.RemoveAutomationEventHandler(
-                            InvokePattern.InvokedEvent,
-                            AutomationElement.RootElement,
-                            _pasteInvokeHandler);
-                        _uiaInvokeSubscribed = false;
-                    }
-                    
-                    if (_uiaSelectionSubscribed)
-                    {
-                        Automation.RemoveAutomationEventHandler(
-                            SelectionItemPattern.ElementSelectedEvent,
-                            AutomationElement.RootElement,
-                            _pasteSelectionHandler);
-                        _uiaSelectionSubscribed = false;
-                    }
-                    
-                    if (_uiaMenuSubscribed)
-                    {
-                        Automation.RemoveAutomationEventHandler(
-                            AutomationElement.MenuOpenedEvent,
-                            AutomationElement.RootElement,
-                            _menuOpenHandler);
-                        Automation.RemoveAutomationEventHandler(
-                            AutomationElement.MenuClosedEvent,
-                            AutomationElement.RootElement,
-                            _menuCloseHandler);
-                        _uiaMenuSubscribed = false;
-                    }
-                    
-                    if (_uiaFocusSubscribed)
-                    {
+                    if (_pasteInvokeHandler != null)
+                        Automation.RemoveAutomationEventHandler(InvokePattern.InvokedEvent, AutomationElement.RootElement, _pasteInvokeHandler);
+                    if (_pasteSelectionHandler != null)
+                        Automation.RemoveAutomationEventHandler(SelectionItemPattern.ElementSelectedEvent, AutomationElement.RootElement, _pasteSelectionHandler);
+                    if (_menuOpenHandler != null)
+                        Automation.RemoveAutomationEventHandler(AutomationElement.MenuOpenedEvent, AutomationElement.RootElement, _menuOpenHandler);
+                    if (_menuCloseHandler != null)
+                        Automation.RemoveAutomationEventHandler(AutomationElement.MenuClosedEvent, AutomationElement.RootElement, _menuCloseHandler);
+                    if (_focusChangeHandler != null)
                         Automation.RemoveAutomationFocusChangedEventHandler(_focusChangeHandler);
-                        _uiaFocusSubscribed = false;
-                    }
-                    
-                    _logger?.LogEvent("UIA event handlers stopped", "ClipboardWatcher");
                 }
                 catch (Exception ex)
                 {
-                    _logger?.LogEvent($"Error stopping UIA event handlers: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+                    _logger?.LogEvent($"Error stopping UIA handlers: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
                 }
-            })
-            {
-                IsBackground = true
-            };
-            staThread.SetApartmentState(ApartmentState.STA);
-            staThread.Start();
-            staThread.Join();
+                finally
+                {
+                    _logger?.LogEvent("UIA event handlers removed.", "ClipboardWatcher");
+                }
+
+                // shut down this STA
+                _uiaEvtDispatcher.BeginInvokeShutdown(System.Windows.Threading.DispatcherPriority.Background);
+            });
+
+            _uiaEvtThread = null;
+            _uiaEvtDispatcher = null;
         }
         
         /// <summary>
@@ -676,10 +722,29 @@ namespace Taktis_Lite_DLP
                     IntPtr.Zero, _winEventDelegate,
                     0, 0, HOOK_FLAGS);
                 
+                // Step 3: Hook additional MSAA events Chrome prefers
+                _winEventHookFocus = SetWinEventHook(
+                    EVENT_OBJECT_FOCUS, EVENT_OBJECT_FOCUS,
+                    IntPtr.Zero, _winEventDelegate,
+                    0, 0, HOOK_FLAGS);
+                
+                _winEventHookSelectionAdd = SetWinEventHook(
+                    EVENT_OBJECT_SELECTIONADD, EVENT_OBJECT_SELECTIONADD,
+                    IntPtr.Zero, _winEventDelegate,
+                    0, 0, HOOK_FLAGS);
+                
                 _winEventHooksInstalled = (_winEventHookInvoked != IntPtr.Zero && 
                                          _winEventHookSelection != IntPtr.Zero &&
                                          _winEventHookMenuStart != IntPtr.Zero &&
-                                         _winEventHookMenuEnd != IntPtr.Zero);
+                                         _winEventHookMenuEnd != IntPtr.Zero &&
+                                         _winEventHookFocus != IntPtr.Zero &&
+                                         _winEventHookSelectionAdd != IntPtr.Zero);
+                
+                // Step 2: Start STA worker for MSAA event processing
+                if (_winEventHooksInstalled)
+                {
+                    StartMsaaSta();
+                }
                 
                 if (_winEventHooksInstalled)
                 {
@@ -729,6 +794,21 @@ namespace Taktis_Lite_DLP
                     _winEventHookMenuEnd = IntPtr.Zero;
                 }
                 
+                if (_winEventHookFocus != IntPtr.Zero)
+                {
+                    UnhookWinEvent(_winEventHookFocus);
+                    _winEventHookFocus = IntPtr.Zero;
+                }
+                
+                if (_winEventHookSelectionAdd != IntPtr.Zero)
+                {
+                    UnhookWinEvent(_winEventHookSelectionAdd);
+                    _winEventHookSelectionAdd = IntPtr.Zero;
+                }
+                
+                // Step 2: Stop STA worker
+                StopMsaaSta();
+                
                 _winEventHooksInstalled = false;
                 _logger?.LogEvent("WinEvent hooks stopped", "ClipboardWatcher");
             }
@@ -751,7 +831,127 @@ namespace Taktis_Lite_DLP
         }
         
         /// <summary>
-        /// Gets element properties safely for logging.
+        /// Safe property accessors that try cached properties first, then fall back to current.
+        /// This avoids ElementNotAvailableException for transient controls like menu items.
+        /// </summary>
+        private static string SafeName(AutomationElement e)
+        {
+            try { return e.Cached.Name ?? ""; } catch { }
+            try { return e.Current.Name ?? ""; } catch { }
+            return "";
+        }
+        
+        private static string SafeAutomationId(AutomationElement e)
+        {
+            try { return e.Cached.AutomationId ?? ""; } catch { }
+            try { return e.Current.AutomationId ?? ""; } catch { }
+            return "";
+        }
+        
+        private static string SafeAcceleratorKey(AutomationElement e)
+        {
+            try { return e.Cached.AcceleratorKey ?? ""; } catch { }
+            try { return e.Current.AcceleratorKey ?? ""; } catch { }
+            return "";
+        }
+        
+        private static string SafeAccessKey(AutomationElement e)
+        {
+            try { return e.Cached.AccessKey ?? ""; } catch { }
+            try { return e.Current.AccessKey ?? ""; } catch { }
+            return "";
+        }
+        
+        private static string SafeHelpText(AutomationElement e)
+        {
+            try { return e.Cached.HelpText ?? ""; } catch { }
+            try { return e.Current.HelpText ?? ""; } catch { }
+            return "";
+        }
+        
+        private static string SafeControlType(AutomationElement e)
+        {
+            try { return e.Cached.ControlType?.ProgrammaticName ?? "Unknown"; } catch { }
+            try { return e.Current.ControlType?.ProgrammaticName ?? "Unknown"; } catch { }
+            return "Unknown";
+        }
+        
+        /// <summary>
+        /// Step 3 helper: Checks if actionable element recognizes its own label or descendant text.
+        /// Looks at LabeledBy relationships and performs bounded descendant scan (depth <= 3).
+        /// Only looks INSIDE the actionable element, not siblings/containers.
+        /// </summary>
+        private bool MatchesOwnLabelOrDescendantText(AutomationElement e)
+        {
+            try
+            {
+                // 1) LabeledBy (common in toolbars/ribbons)
+                try
+                {
+                    var label = e.Current.LabeledBy;
+                    if (label != null)
+                    {
+                        var ln = label.Current.Name ?? "";
+                        if (MatchesPastePattern(ln)) return true;
+                    }
+                } catch { }
+
+                // 2) Small bounded descendant scan (depth <= 3) INSIDE this actionable element
+                try
+                {
+                    var walker = TreeWalker.ControlViewWalker;
+                    var q = new Queue<(AutomationElement el, int depth)>();
+                    q.Enqueue((e, 0));
+                    while (q.Count > 0)
+                    {
+                        var (cur, d) = q.Dequeue();
+                        if (d > 3) break;
+
+                        // Skip the root itself for the name check; we've already tested it
+                        if (!Automation.Compare(cur, e))
+                        {
+                            string name = SafeName(cur);
+                            string autoId = SafeAutomationId(cur);
+                            if (MatchesPastePattern(name) || MatchesPastePattern(autoId))
+                                return true;
+                        }
+
+                        var child = walker.GetFirstChild(cur);
+                        while (child != null)
+                        {
+                            q.Enqueue((child, d + 1));
+                            child = walker.GetNextSibling(child);
+                        }
+                    }
+                } catch { }
+            }
+            catch { }
+
+            return false;
+        }
+        
+        /// <summary>
+        /// Checks if an automation element looks like a paste control by examining its properties.
+        /// Uses safe property accessors to avoid ElementNotAvailableException.
+        /// </summary>
+        private bool ElementLooksLikePaste(AutomationElement el)
+        {
+            try
+            {
+                var name  = SafeName(el);
+                var id    = SafeAutomationId(el);
+                var accel = SafeAcceleratorKey(el);
+                var help  = SafeHelpText(el);
+                var access = SafeAccessKey(el);
+                return MatchesPastePattern(name) || MatchesPastePattern(id) ||
+                       MatchesPastePattern(accel) || MatchesPastePattern(help) ||
+                       MatchesPastePattern(access);
+            }
+            catch { return false; }
+        }
+        
+        /// <summary>
+        /// Gets element properties safely for logging using cached properties.
         /// </summary>
         private string GetElementInfo(AutomationElement element)
         {
@@ -759,10 +959,13 @@ namespace Taktis_Lite_DLP
             {
                 if (element == null) return "<null>";
                 
-                var name = element.Current.Name ?? "";
-                var id = element.Current.AutomationId ?? "";
-                var type = element.Current.ControlType?.ProgrammaticName ?? "Unknown";
-                var framework = element.Current.FrameworkId ?? "";
+                var name = SafeName(element);
+                var id = SafeAutomationId(element);
+                var type = SafeControlType(element);
+                string framework;
+                try { framework = element.Cached.FrameworkId ?? ""; } catch {
+                    try { framework = element.Current.FrameworkId ?? ""; } catch { framework = ""; }
+                }
                 
                 return $"Name='{name}', ID='{id}', Type={type}, Framework={framework}";
             }
@@ -774,6 +977,8 @@ namespace Taktis_Lite_DLP
         
         /// <summary>
         /// Handles UI Automation paste invoke events (enhanced version).
+        /// Uses cached properties to avoid ElementNotAvailableException.
+        /// No longer gates on recent clicks - UIA events are strong signals.
         /// </summary>
         private void OnUiaPasteInvoked(object sender, AutomationEventArgs e)
         {
@@ -786,22 +991,26 @@ namespace Taktis_Lite_DLP
                 if (sender is not AutomationElement element) return;
 
                 var ct = element.Current.ControlType;
-                string name = element.Current.Name?.ToLowerInvariant() ?? "";
-                string id = element.Current.AutomationId?.ToLowerInvariant() ?? "";
-                string help = element.Current.HelpText?.ToLowerInvariant() ?? "";
-                string accel = element.Current.AcceleratorKey?.ToLowerInvariant() ?? "";
-                string accessKey = element.Current.AccessKey?.ToLowerInvariant() ?? "";
+                if (!(ct == ControlType.Button || ct == ControlType.MenuItem || ct == ControlType.SplitButton))
+                    return;
 
-                // Enhanced pattern matching
-                bool isPaste = MatchesPastePattern(name) || MatchesPastePattern(id) || 
-                              MatchesPastePattern(help) || MatchesPastePattern(accel) || MatchesPastePattern(accessKey);
+                var name  = SafeName(element).ToLowerInvariant();
+                var id    = SafeAutomationId(element).ToLowerInvariant();
+                var accel = SafeAcceleratorKey(element).ToLowerInvariant();
+                var help  = SafeHelpText(element).ToLowerInvariant();
+                var access= SafeAccessKey(element).ToLowerInvariant();
 
-                _logger?.LogEvent($"[UIA-Invoke] Element examined: {GetElementInfo(element)}, IsPaste={isPaste}", "ClipboardWatcher");
+                bool isPaste = MatchesPastePattern(name) || MatchesPastePattern(id)
+                               || MatchesPastePattern(accel) || MatchesPastePattern(help)
+                               || MatchesPastePattern(access);
+
+                if (!isPaste)
+                    isPaste = MatchesOwnLabelOrDescendantText(element); // Step 3 helper
+
+                _logger?.LogEvent($"[UIA-Invoke] ct={ct?.ProgrammaticName}, isPaste={isPaste}, elem={GetElementInfo(element)}", "ClipboardWatcher");
 
                 if (isPaste)
-                {
-                    HandlePasteDetected("UIA Invoke", element, ct.ProgrammaticName ?? "Unknown", name, id, accel);
-                }
+                    HandlePasteDetected("UIA Invoke", element, ct?.ProgrammaticName ?? "Unknown", name, id, accel);
             }
             catch (Exception ex)
             {
@@ -811,6 +1020,8 @@ namespace Taktis_Lite_DLP
         
         /// <summary>
         /// Handles UI Automation selection events for menu items.
+        /// Uses cached properties to avoid ElementNotAvailableException.
+        /// No longer gates on recent clicks - UIA events are strong signals.
         /// </summary>
         private void OnUiaPasteSelection(object sender, AutomationEventArgs e)
         {
@@ -822,24 +1033,29 @@ namespace Taktis_Lite_DLP
 
                 if (sender is not AutomationElement element) return;
 
+                // USE ControlType, not string
                 var ct = element.Current.ControlType;
-                bool menuish = (ct == ControlType.MenuItem || ct == ControlType.Custom || ct == ControlType.ListItem);
-                if (!menuish) return; // Only process menu-like items for selection events
+                bool actionable = (ct == ControlType.MenuItem || ct == ControlType.Button || ct == ControlType.SplitButton);
+                if (!actionable) return;
 
-                string name = element.Current.Name?.ToLowerInvariant() ?? "";
-                string id = element.Current.AutomationId?.ToLowerInvariant() ?? "";
-                string help = element.Current.HelpText?.ToLowerInvariant() ?? "";
-                string accel = element.Current.AcceleratorKey?.ToLowerInvariant() ?? "";
+                var name  = SafeName(element).ToLowerInvariant();
+                var id    = SafeAutomationId(element).ToLowerInvariant();
+                var accel = SafeAcceleratorKey(element).ToLowerInvariant();
+                var help  = SafeHelpText(element).ToLowerInvariant();
 
-                bool isPaste = MatchesPastePattern(name) || MatchesPastePattern(id) || 
-                              MatchesPastePattern(help) || MatchesPastePattern(accel);
+                bool isPaste = MatchesPastePattern(name) || MatchesPastePattern(id)
+                               || MatchesPastePattern(accel) || MatchesPastePattern(help);
 
-                _logger?.LogEvent($"[UIA-Selection] Element examined: {GetElementInfo(element)}, IsPaste={isPaste}", "ClipboardWatcher");
+                if (!isPaste)
+                {
+                    // NEW: check label/descendants inside THIS actionable element (see Step 3 helper below)
+                    isPaste = MatchesOwnLabelOrDescendantText(element);
+                }
+
+                _logger?.LogEvent($"[UIA-Selection] ct={ct?.ProgrammaticName}, isPaste={isPaste}, elem={GetElementInfo(element)}", "ClipboardWatcher");
 
                 if (isPaste)
-                {
-                    HandlePasteDetected("UIA Selection", element, ct.ProgrammaticName, name, id, accel);
-                }
+                    HandlePasteDetected("UIA Selection", element, ct?.ProgrammaticName ?? "Unknown", name, id, accel);
             }
             catch (Exception ex)
             {
@@ -897,9 +1113,8 @@ namespace Taktis_Lite_DLP
                 if (sender is AutomationElement element)
                 {
                     var ct = element.Current.ControlType;
-                    // Be flexible: some frameworks use Custom/ListItem for menu rows
-                    bool menuish = (ct == ControlType.MenuItem || ct == ControlType.Custom || ct == ControlType.ListItem);
-                    if (!menuish) return;
+                    bool actionable = (ct == ControlType.MenuItem || ct == ControlType.Button);
+                    if (!actionable) return;
 
                     string name = element.Current.Name?.ToLowerInvariant() ?? "";
                     string accel = element.Current.AcceleratorKey?.ToLowerInvariant() ?? "";
@@ -919,6 +1134,8 @@ namespace Taktis_Lite_DLP
         
         /// <summary>
         /// WinEvent callback for MSAA paste detection fallback.
+        /// Step 1: Handle menu open/close first (no gating)
+        /// Step 2: Queue events to STA worker for processing
         /// </summary>
         private void WinEventProc(IntPtr hWinEventHook, uint eventType, IntPtr hwnd,
             int idObject, int idChild, uint dwEventThread, uint dwmsEventTime)
@@ -927,29 +1144,28 @@ namespace Taktis_Lite_DLP
             {
                 if (hwnd == IntPtr.Zero) return;
 
-                var now = DateTime.UtcNow;
-                if (now - _lastMsaaFire < _msaaDebounce) return;
+                // Step 1: HANDLE MENU OPEN/CLOSE FIRST (no gating)
+                if (eventType == EVENT_SYSTEM_MENUPOPUPSTART)
+                {
+                    _menuOpen = true;
+                    _armedPasteElement = null;
+                    _logger?.LogEvent("[MSAA] MENUPOPUPSTART -> _menuOpen=true", "ClipboardWatcher");
+                    return;
+                }
+                if (eventType == EVENT_SYSTEM_MENUPOPUPEND)
+                {
+                    _menuOpen = false;
+                    _armedPasteElement = null;
+                    _logger?.LogEvent("[MSAA] MENUPOPUPEND -> _menuOpen=false", "ClipboardWatcher");
+                    return;
+                }
 
-                if (!TryGetMsaaInfo(hwnd, idObject, idChild, out var name, out var role, out var shortcut, out var defAct))
+                // existing gating can remain, but AFTER we handled menu open/close
+                if (!IsRecentLeftClick() && !_menuOpen)
                     return;
 
-                if (role == ROLE_SYSTEM_SEPARATOR) return;
-
-                bool looksMenuish = (role == ROLE_SYSTEM_MENUITEM || role == 0);
-                bool isPaste = looksMenuish &&
-                               (MatchesPastePattern(name) ||
-                                MatchesPastePattern(shortcut) ||
-                                MatchesPastePattern(defAct));
-
-                _logger?.LogEvent($"[MSAA] evt=0x{eventType:X}, role={role}, name='{name}', shortcut='{shortcut}', defaultAction='{defAct}', paste={isPaste}",
-                                  "ClipboardWatcher");
-
-                if (isPaste)
-                {
-                    _lastMsaaFire = now;
-                    HandlePasteDetected("MSAA WinEvent", null, $"Event_0x{eventType:X}",
-                        (name ?? "").ToLowerInvariant(), "", (shortcut ?? "").ToLowerInvariant());
-                }
+                // Step 2: Queue event to STA worker instead of processing directly
+                _msaaQ?.Add((eventType, hwnd, idObject, idChild, dwmsEventTime));
             }
             catch (Exception ex)
             {
@@ -1009,10 +1225,16 @@ namespace Taktis_Lite_DLP
         
         /// <summary>
         /// Common handler for detected paste operations from any detection method.
+        /// Includes cross-method debounce to prevent double alerts when multiple detection methods trigger.
         /// </summary>
         private void HandlePasteDetected(string detectionMethod, AutomationElement? element, string controlType, 
             string controlName, string controlId, string accelerator)
         {
+            // Cross-method debounce to avoid double alerts when multiple detection methods fire
+            var now = DateTime.UtcNow;
+            if (now - _lastPasteIntent < _pasteIntentDebounce) return;
+            _lastPasteIntent = now;
+            
             try
             {
                 _logger?.LogEvent($"[{detectionMethod}] Paste detected: Type={controlType}, Name='{controlName}', ID='{controlId}'", "ClipboardWatcher");
@@ -1767,6 +1989,149 @@ namespace Taktis_Lite_DLP
             return (FGDecision.FlagNotProtected, "No match in protected index");
         }
         
+        
+        /// <summary>
+        /// Step 2: Start STA worker for MSAA event processing
+        /// </summary>
+        private void StartMsaaSta()
+        {
+            if (_msaaSta != null || _msaaQ != null) return;
+            
+            try
+            {
+                _msaaQ = new BlockingCollection<(uint evt, IntPtr hwnd, int idObj, int idChild, uint t)>();
+                _msaaSta = new Thread(MsaaStaWorkerProc)
+                {
+                    IsBackground = true,
+                    Name = "MSAA-STA-Worker"
+                };
+                _msaaSta.SetApartmentState(ApartmentState.STA);
+                _msaaSta.Start();
+                
+                _logger?.LogEvent("[MSAA] STA worker started", "ClipboardWatcher");
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"[MSAA] Error starting STA worker: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Step 2: Stop STA worker for MSAA event processing
+        /// </summary>
+        private void StopMsaaSta()
+        {
+            if (_msaaQ == null || _msaaSta == null) return;
+            
+            try
+            {
+                // Signal completion
+                _msaaQ.CompleteAdding();
+                
+                // Wait for worker to finish
+                if (_msaaSta.IsAlive)
+                {
+                    bool joined = _msaaSta.Join(2000);
+                    if (!joined)
+                    {
+                        _logger?.LogEvent("[MSAA] STA worker did not exit gracefully", "ClipboardWatcher", LogLevel.Warning);
+                    }
+                }
+                
+                // Cleanup
+                _msaaQ.Dispose();
+                _msaaQ = null;
+                _msaaSta = null;
+                
+                _logger?.LogEvent("[MSAA] STA worker stopped", "ClipboardWatcher");
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"[MSAA] Error stopping STA worker: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Step 2: STA worker thread procedure for MSAA event processing
+        /// This runs AccessibleObjectFromEvent on STA thread for proper COM
+        /// </summary>
+        private void MsaaStaWorkerProc()
+        {
+            try
+            {
+                while (_msaaQ != null && !_msaaQ.IsCompleted)
+                {
+                    try
+                    {
+                        if (_msaaQ.TryTake(out var item, 100))
+                        {
+                            ProcessMsaaEventOnSta(item.evt, item.hwnd, item.idObj, item.idChild, item.t);
+                        }
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        // Collection is completed
+                        break;
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger?.LogEvent($"[MSAA] Error processing event: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"[MSAA] Fatal error in STA worker: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+            }
+            finally
+            {
+                _logger?.LogEvent("[MSAA] STA worker thread exiting", "ClipboardWatcher");
+            }
+        }
+        
+        /// <summary>
+        /// Step 2: Process MSAA event on STA thread with proper COM initialization
+        /// This is where the original MSAA logic from WinEventProc goes
+        /// </summary>
+        private void ProcessMsaaEventOnSta(uint eventType, IntPtr hwnd, int idObject, int idChild, uint dwmsEventTime)
+        {
+            try
+            {
+                var now = DateTime.UtcNow;
+                
+                if (!TryGetMsaaInfo(hwnd, idObject, idChild, out var name, out var role, out var shortcut, out var defAct))
+                    return;
+
+                if (role == ROLE_SYSTEM_SEPARATOR) return;
+
+                // Expand actionable role detection to include buttons and split buttons
+                bool looksActionable = (role == ROLE_SYSTEM_MENUITEM ||
+                                       role == ROLE_SYSTEM_PUSHBUTTON ||
+                                       role == ROLE_SYSTEM_SPLITBUTTON ||
+                                       role == 0); // unknown/other
+                bool isPaste = looksActionable &&
+                               (MatchesPastePattern(name) ||
+                                MatchesPastePattern(shortcut) ||
+                                MatchesPastePattern(defAct));
+
+                _logger?.LogEvent($"[MSAA-STA] evt=0x{eventType:X}, role={role}, name='{name}', shortcut='{shortcut}', defaultAction='{defAct}', paste={isPaste}",
+                                  "ClipboardWatcher");
+
+                if (isPaste)
+                {
+                    // Don't throttle after you positively identify paste - move this AFTER confirmation
+                    if (now - _lastMsaaFire < _msaaDebounce) return;
+                    
+                    _lastMsaaFire = now;
+                    HandlePasteDetected("MSAA STA Worker", null, $"Event_0x{eventType:X}",
+                        (name ?? "").ToLowerInvariant(), "", (shortcut ?? "").ToLowerInvariant());
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"[MSAA-STA] Error processing event: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+            }
+        }
         
         /// <summary>
         /// H/E* Orchestrator — RunHEAsync (combined destination evidence + filename decision)
@@ -2545,6 +2910,404 @@ namespace Taktis_Lite_DLP
         
         #endregion
         
+        #region Private Methods - Mouse Hook (Method 1)
+        
+        /// <summary>
+        /// Installs the low-level mouse hook for paste button detection.
+        /// Uses dedicated long-lived thread with message pump to prevent Windows from removing the hook.
+        /// </summary>
+        private void InstallMouseHook()
+        {
+            if (_mouseHookInstalled || _disposed)
+                return;
+                
+            try
+            {
+                _mouseHookThread = new Thread(() =>
+                {
+                    _mouseHookThreadId = GetCurrentThreadId();
+                    _mouseProc = MouseHookCallback; // keep delegate alive
+                    _mouseHook = SetWindowsHookEx(WH_MOUSE_LL, _mouseProc, IntPtr.Zero, 0);
+                    _mouseHookInstalled = _mouseHook != IntPtr.Zero;
+                    _mouseReady.Set();
+
+                    if (!_mouseHookInstalled)
+                    {
+                        int error = Marshal.GetLastWin32Error();
+                        _logger?.LogEvent($"Failed to install mouse hook. Error: {error}", "ClipboardWatcher", LogLevel.Warning);
+                        return;
+                    }
+
+                    _logger?.LogEvent("Mouse hook installed on dedicated thread", "ClipboardWatcher");
+
+                    // Message pump to keep hook alive
+                    MSG msg;
+                    while (GetMessage(out msg, IntPtr.Zero, 0, 0) != 0)
+                    {
+                        TranslateMessage(ref msg);
+                        DispatchMessage(ref msg);
+                    }
+                })
+                {
+                    IsBackground = true,
+                    Name = "Mouse-Hook-Thread"
+                };
+                _mouseHookThread.Start();
+                _mouseReady.WaitOne();
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error installing mouse hook: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Uninstalls the mouse hook and stops the dedicated thread.
+        /// </summary>
+        private void UninstallMouseHook()
+        {
+            if (!_mouseHookInstalled || _mouseHook == IntPtr.Zero)
+                return;
+                
+            try
+            {
+                bool success = UnhookWindowsHookEx(_mouseHook);
+                if (success)
+                {
+                    _logger?.LogEvent("Mouse hook uninstalled successfully", "ClipboardWatcher");
+                }
+                else
+                {
+                    int error = Marshal.GetLastWin32Error();
+                    _logger?.LogEvent($"Failed to uninstall mouse hook. Error: {error}", "ClipboardWatcher", LogLevel.Warning);
+                }
+                
+                // Stop the mouse hook thread
+                if (_mouseHookThread?.IsAlive == true)
+                {
+                    // Post WM_QUIT to the message loop
+                    PostThreadMessage(_mouseHookThreadId, WM_QUIT, UIntPtr.Zero, IntPtr.Zero);
+                    
+                    bool joined = _mouseHookThread.Join(2000); // 2 second timeout
+                    if (!joined)
+                    {
+                        _logger?.LogEvent("Mouse hook thread did not exit gracefully", "ClipboardWatcher", LogLevel.Warning);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error uninstalling mouse hook: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+            }
+            finally
+            {
+                _mouseHook = IntPtr.Zero;
+                _mouseHookInstalled = false;
+                _mouseHookThread = null;
+            }
+        }
+        
+        /// <summary>
+        /// Low-level mouse hook callback procedure.
+        /// Detects left-button clicks and correlates them with paste detection.
+        /// Tracks both mouse down and up events to catch controls that respond on different edges.
+        /// </summary>
+        /// <param name="nCode">Hook code</param>
+        /// <param name="wParam">Message identifier</param>
+        /// <param name="lParam">Pointer to mouse input structure</param>
+        /// <returns>Result of hook processing</returns>
+        private IntPtr MouseHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
+        {
+            if (nCode >= 0 && _isMonitoring && !_disposed)
+            {
+                try
+                {
+                    int msgType = wParam.ToInt32();
+                    var mouseInfo = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
+                    
+                    if (msgType == WM_LBUTTONDOWN)
+                    {
+                        _lastLButtonDownAt = DateTime.UtcNow;
+                        // REMOVE hit-test on mouse down to avoid doubling hit-tests
+                    }
+                    else if (msgType == WM_LBUTTONUP)
+                    {
+                        _lastLButtonUpAt = DateTime.UtcNow;
+                        _lastLButtonUpPt = mouseInfo.pt;
+                        
+                        // Queue hit test on mouse up only (main detection)
+                        if (_hitWorkerRunning && _hitQueue != null)
+                        {
+                            try
+                            {
+                                _hitQueue.Add((mouseInfo.pt, _lastLButtonUpAt));
+                            }
+                            catch (InvalidOperationException)
+                            {
+                                // Queue is closed, ignore
+                            }
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger?.LogEvent($"Error in mouse hook callback: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+                }
+            }
+            
+            // Pass to next hook in chain
+            return CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+        }
+        
+        /// <summary>
+        /// Checks if a recent left-click occurred within the specified time window.
+        /// Checks both mouse down and up events to catch different framework timing behaviors.
+        /// Used to gate paste detection methods to only trigger on user clicks.
+        /// </summary>
+        /// <returns>True if a left-click occurred within the time window</returns>
+        private bool IsRecentLeftClick()
+        {
+            var now = DateTime.UtcNow;
+            return (now - _lastLButtonDownAt <= _leftClickWindow) ||
+                   (now - _lastLButtonUpAt <= _leftClickWindow);
+        }
+        
+        /// <summary>
+        /// Starts the STA worker thread for UIA hit-testing.
+        /// </summary>
+        private void StartUiaHitTestWorker()
+        {
+            if (_hitWorkerRunning || _disposed)
+                return;
+                
+            try
+            {
+                _hitQueue = new BlockingCollection<(POINT pt, DateTime at)>();
+                _hitWorkerRunning = true;
+                
+                _uiaHitTestSta = new Thread(UiaHitWorkerProc)
+                {
+                    IsBackground = true,
+                    Name = "UIA Hit-Test Worker"
+                };
+                _uiaHitTestSta.SetApartmentState(ApartmentState.STA); // Set STA before starting
+                _uiaHitTestSta.Start();
+                
+                _logger?.LogEvent("UIA hit-test worker started", "ClipboardWatcher");
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error starting UIA hit-test worker: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+                _hitWorkerRunning = false;
+            }
+        }
+        
+        /// <summary>
+        /// Worker thread procedure for UIA hit-testing (runs on STA thread).
+        /// </summary>
+        private void UiaHitWorkerProc()
+        {
+            try
+            {
+                while (_hitWorkerRunning && !_disposed)
+                {
+                    try
+                    {
+                        if (_hitQueue.TryTake(out var request, 10)) // faster than 100ms
+                        {
+                            TryDetectPasteByHitTest(request.pt, request.at);
+                        }
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        // Queue is closed, exit loop
+                        break;
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger?.LogEvent($"Error in UIA hit-test worker: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Fatal error in UIA hit-test worker thread: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+            }
+            finally
+            {
+                _logger?.LogEvent("UIA hit-test worker thread exiting", "ClipboardWatcher");
+            }
+        }
+        
+        /// <summary>
+        /// Stops the STA worker thread for UIA hit-testing.
+        /// </summary>
+        private void StopUiaHitTestWorker()
+        {
+            if (!_hitWorkerRunning)
+                return;
+                
+            try
+            {
+                _hitWorkerRunning = false;
+                
+                // Signal the worker to stop
+                _hitQueue?.CompleteAdding();
+                
+                // Wait for worker thread to exit (with timeout)
+                if (_uiaHitTestSta?.IsAlive == true)
+                {
+                    bool joined = _uiaHitTestSta.Join(2000); // 2 second timeout
+                    if (!joined)
+                    {
+                        _logger?.LogEvent("UIA hit-test worker thread did not exit gracefully", "ClipboardWatcher", LogLevel.Warning);
+                    }
+                }
+                
+                // Dispose resources
+                _hitQueue?.Dispose();
+                _hitQueue = null;
+                _uiaHitTestSta = null;
+                
+                _logger?.LogEvent("UIA hit-test worker stopped", "ClipboardWatcher");
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error stopping UIA hit-test worker: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Converts POINT to System.Windows.Point for UIA hit-testing.
+        /// UIA coordinates are in physical screen pixels, so no DPI conversion is needed.
+        /// </summary>
+        /// <param name="p">Physical screen coordinates from mouse hook</param>
+        /// <returns>Screen pixel coordinates for UIA hit-testing</returns>
+        private System.Windows.Point ToUiaPoint(POINT p)
+        {
+            // UIA coordinates are in physical screen pixels.
+            // Do NOT convert to DIPs here.
+            return new System.Windows.Point(p.x, p.y);
+        }
+        
+        /// <summary>
+        /// Performs UIA hit-testing at the specified screen coordinates to detect paste controls.
+        /// Runs on STA thread for proper UI Automation support.
+        /// </summary>
+        /// <param name="pt">Screen coordinates to test</param>
+        /// <param name="clickTime">Timestamp of the click event</param>
+        private void TryDetectPasteByHitTest(POINT pt, DateTime clickTime)
+        {
+            try
+            {
+                // Create cache request for performance
+                var cacheRequest = new CacheRequest();
+                cacheRequest.Add(AutomationElement.NameProperty);
+                cacheRequest.Add(AutomationElement.AutomationIdProperty);
+                cacheRequest.Add(AutomationElement.ControlTypeProperty);
+                cacheRequest.Add(AutomationElement.AcceleratorKeyProperty);
+                cacheRequest.Add(AutomationElement.AccessKeyProperty);
+                cacheRequest.Add(AutomationElement.HelpTextProperty);
+                cacheRequest.Add(AutomationElement.BoundingRectangleProperty); // For precise hit-testing
+                cacheRequest.TreeScope = TreeScope.Element;
+                
+                cacheRequest.Push();
+                try
+                {
+                    // Hit test at click coordinates
+                    var uiaPoint = ToUiaPoint(pt);
+                    AutomationElement element = AutomationElement.FromPoint(uiaPoint);
+                    if (element == null) return;
+                    
+                    // Find paste control that contains the exact click point
+                    var pasteElement = FindPasteAtPoint(element, uiaPoint);
+                    if (pasteElement != null)
+                    {
+                        string name = pasteElement.Current.Name ?? "";
+                        string id = pasteElement.Current.AutomationId ?? "";
+                        string controlType = pasteElement.Current.ControlType?.ProgrammaticName ?? "Unknown";
+                        string accel = pasteElement.Current.AcceleratorKey ?? "";
+                        
+                        _logger?.LogEvent($"[Method 1] Paste control via hit-test: Name='{name}', Id='{id}', Type={controlType}, Accel='{accel}', Coords=({pt.x},{pt.y})", "ClipboardWatcher");
+                        
+                        HandlePasteDetected("UIA Hit-Test", pasteElement, controlType, name, id, accel);
+                    }
+                }
+                finally
+                {
+                    cacheRequest.Pop();
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error in UIA hit-test detection: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Gets bounding rectangle from automation element safely.
+        /// </summary>
+        /// <param name="e">AutomationElement to get rectangle from</param>
+        /// <param name="r">Output rectangle</param>
+        /// <returns>True if rectangle is valid</returns>
+        private static bool TryGetRect(AutomationElement e, out System.Windows.Rect r)
+        {
+            try { r = e.Current.BoundingRectangle; return !r.IsEmpty && r.Width > 0 && r.Height > 0; }
+            catch { r = System.Windows.Rect.Empty; return false; }
+        }
+        
+        /// <summary>
+        /// Checks if an automation element contains the specified point.
+        /// </summary>
+        /// <param name="e">AutomationElement to check</param>
+        /// <param name="p">Point to test</param>
+        /// <returns>True if element contains the point</returns>
+        private static bool ContainsPoint(AutomationElement e, System.Windows.Point p)
+        {
+            return TryGetRect(e, out var r) && r.Contains(p);
+        }
+        
+        /// <summary>
+        /// Checks if an automation element is actionable (can be clicked/invoked).
+        /// </summary>
+        /// <param name="e">AutomationElement to check</param>
+        /// <returns>True if element is actionable</returns>
+        private static bool IsActionable(AutomationElement e)
+        {
+            try
+            {
+                var t = e.Current.ControlType;
+                if (t == ControlType.Button || t == ControlType.MenuItem || t == ControlType.SplitButton) return true;
+                return e.TryGetCurrentPattern(InvokePattern.Pattern, out _);
+            }
+            catch { return false; }
+        }
+        
+        /// <summary>
+        /// Walks up the UIA tree to find a paste control that contains the clicked point.
+        /// Only returns elements that are actionable, contain the click point, and look like paste.
+        /// This is much more precise than the old sibling-scanning approach.
+        /// </summary>
+        /// <param name="start">Starting element from hit test</param>
+        /// <param name="clickPoint">Exact click coordinates</param>
+        /// <param name="maxAscent">Maximum levels to walk up</param>
+        /// <returns>Paste control at the click point, or null if not found</returns>
+        private AutomationElement? FindPasteAtPoint(AutomationElement start, System.Windows.Point clickPoint, int maxAscent = 8)
+        {
+            var walker = TreeWalker.ControlViewWalker;
+            var cur = start;
+            for (int i = 0; i < maxAscent && cur != null; i++)
+            {
+                if (IsActionable(cur) && ContainsPoint(cur, clickPoint) && 
+                    (ElementLooksLikePaste(cur) || MatchesOwnLabelOrDescendantText(cur)))
+                    return cur;
+                cur = walker.GetParent(cur);
+            }
+            return null;
+        }
+        
+        #endregion
+        
         #region Keyboard Paste Shortcut Detection (Phase 1-A)
         
         /// <summary>
@@ -2723,8 +3486,10 @@ namespace Taktis_Lite_DLP
                         Task.Run(async () => await StopMonitoringAsync()).Wait(1000);
                     }
 
-                    // Uninstall keyboard hook before disposing other resources
+                    // Uninstall hooks and cleanup workers before disposing other resources
                     UninstallKeyboardHook();
+                    UninstallMouseHook();
+                    StopUiaHitTestWorker();
                     
                     // Dispose managed resources
                     _hwndSource?.RemoveHook(WndProc);
