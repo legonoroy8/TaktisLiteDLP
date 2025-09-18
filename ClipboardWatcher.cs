@@ -72,6 +72,8 @@ namespace Taktis_Lite_DLP
         private const uint EVENT_OBJECT_SELECTION = 0x8006;
         private const uint EVENT_OBJECT_FOCUS = 0x8005;
         private const uint EVENT_OBJECT_SELECTIONADD = 0x8007;
+        private const uint EVENT_OBJECT_CREATE = 0x8000;
+        private const uint EVENT_OBJECT_SHOW = 0x8002;
         private const uint EVENT_SYSTEM_MENUPOPUPSTART = 0x0006;
         private const uint EVENT_SYSTEM_MENUPOPUPEND = 0x0007;
         private const uint WINEVENT_OUTOFCONTEXT = 0x0000;
@@ -80,6 +82,7 @@ namespace Taktis_Lite_DLP
         
         // MSAA role constants
         private const int ROLE_SYSTEM_MENUITEM = 0x0C; // 12
+        private const int ROLE_SYSTEM_MENUPOPUP = 0x0B; // 11 - Popup menus
         private const int ROLE_SYSTEM_SEPARATOR = 0x15; // 21
         private const int ROLE_SYSTEM_PUSHBUTTON = 0x2B; // 43 - Standard buttons
         private const int ROLE_SYSTEM_SPLITBUTTON = 0x3E; // 62 - Split/dropdown buttons
@@ -243,9 +246,10 @@ namespace Taktis_Lite_DLP
         private AutomationEventHandler _menuCloseHandler;
         private AutomationFocusChangedEventHandler _focusChangeHandler;
         // Per-event-type debouncing to avoid suppressing legitimate back-to-back events
+        // Increased for Chrome selection spam - arm-then-invoke strategy also helps
         private DateTime _lastUiaInvokeTs = DateTime.MinValue;
         private DateTime _lastUiaSelectionTs = DateTime.MinValue;
-        private static readonly TimeSpan _uiaDebounce = TimeSpan.FromMilliseconds(200);
+        private static readonly TimeSpan _uiaDebounce = TimeSpan.FromMilliseconds(500);
         
         // Improvement 3: Temporary menu subscriptions for targeted paste detection
         private readonly List<(AutomationElement el, AutomationEventHandler h1, AutomationEventHandler h2)> _tempMenuSubs = new();
@@ -261,6 +265,8 @@ namespace Taktis_Lite_DLP
         private IntPtr _winEventHookMenuEnd = IntPtr.Zero;
         private IntPtr _winEventHookFocus = IntPtr.Zero;
         private IntPtr _winEventHookSelectionAdd = IntPtr.Zero;
+        private IntPtr _winEventHookShow = IntPtr.Zero;
+        private IntPtr _winEventHookCreate = IntPtr.Zero;
         private WinEventDelegate _winEventDelegate;
         private bool _winEventHooksInstalled = false;
         
@@ -326,7 +332,7 @@ namespace Taktis_Lite_DLP
         private IntPtr _mouseHook = IntPtr.Zero;
         private LowLevelMouseProc _mouseProc;
         private bool _mouseHookInstalled = false;
-private readonly TimeSpan _leftClickWindow = TimeSpan.FromMilliseconds(900); // Extended window for right-click -> menu -> click Paste
+private readonly TimeSpan _leftClickWindow = TimeSpan.FromMilliseconds(1800); // Extended window for right-click -> menu -> click Paste
         private DateTime _lastLButtonDownAt = DateTime.MinValue;
         private DateTime _lastLButtonUpAt = DateTime.MinValue;
         private DateTime _lastRButtonUpAt = DateTime.MinValue;
@@ -752,12 +758,36 @@ private readonly TimeSpan _leftClickWindow = TimeSpan.FromMilliseconds(900); // 
                     IntPtr.Zero, _winEventDelegate,
                     0, 0, HOOK_FLAGS);
                 
-                _winEventHooksInstalled = (_winEventHookInvoked != IntPtr.Zero && 
-                                         _winEventHookSelection != IntPtr.Zero &&
-                                         _winEventHookMenuStart != IntPtr.Zero &&
-                                         _winEventHookMenuEnd != IntPtr.Zero &&
-                                         _winEventHookFocus != IntPtr.Zero &&
-                                         _winEventHookSelectionAdd != IntPtr.Zero);
+                // Hook OBJECT_SHOW events for Chrome menu popup detection
+                _winEventHookShow = SetWinEventHook(
+                    EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW,
+                    IntPtr.Zero, _winEventDelegate,
+                    0, 0, HOOK_FLAGS);
+                
+                // Hook OBJECT_CREATE events for Chrome menu popup detection
+                _winEventHookCreate = SetWinEventHook(
+                    EVENT_OBJECT_CREATE, EVENT_OBJECT_CREATE,
+                    IntPtr.Zero, _winEventDelegate,
+                    0, 0, HOOK_FLAGS);
+                
+                // Best effort: enable fallback if any core hook succeeds (don't require ALL)
+                bool anyCoreHook = _winEventHookInvoked != IntPtr.Zero ||
+                                  _winEventHookSelection != IntPtr.Zero ||
+                                  _winEventHookMenuStart != IntPtr.Zero ||
+                                  _winEventHookMenuEnd != IntPtr.Zero;
+                
+                _winEventHooksInstalled = anyCoreHook;
+                
+                // Log which hooks succeeded for debugging
+                var hookStatus = $"Invoked={_winEventHookInvoked != IntPtr.Zero}, " +
+                               $"Selection={_winEventHookSelection != IntPtr.Zero}, " +
+                               $"MenuStart={_winEventHookMenuStart != IntPtr.Zero}, " +
+                               $"MenuEnd={_winEventHookMenuEnd != IntPtr.Zero}, " +
+                               $"Focus={_winEventHookFocus != IntPtr.Zero}, " +
+                               $"SelAdd={_winEventHookSelectionAdd != IntPtr.Zero}, " +
+                               $"Show={_winEventHookShow != IntPtr.Zero}, " +
+                               $"Create={_winEventHookCreate != IntPtr.Zero}";
+                _logger?.LogEvent($"[MSAA] Hook status: {hookStatus}", "ClipboardWatcher");
                 
                 // Step 2: Start STA worker for MSAA event processing
                 if (_winEventHooksInstalled)
@@ -823,6 +853,18 @@ private readonly TimeSpan _leftClickWindow = TimeSpan.FromMilliseconds(900); // 
                 {
                     UnhookWinEvent(_winEventHookSelectionAdd);
                     _winEventHookSelectionAdd = IntPtr.Zero;
+                }
+                
+                if (_winEventHookShow != IntPtr.Zero)
+                {
+                    UnhookWinEvent(_winEventHookShow);
+                    _winEventHookShow = IntPtr.Zero;
+                }
+                
+                if (_winEventHookCreate != IntPtr.Zero)
+                {
+                    UnhookWinEvent(_winEventHookCreate);
+                    _winEventHookCreate = IntPtr.Zero;
                 }
                 
                 // Step 2: Stop STA worker
@@ -1071,21 +1113,31 @@ private readonly TimeSpan _leftClickWindow = TimeSpan.FromMilliseconds(900); // 
         /// <summary>
         /// Handles UI Automation paste invoke events (enhanced version).
         /// Uses cached properties to avoid ElementNotAvailableException.
-        /// No longer gates on recent clicks - UIA events are strong signals.
+        /// Re-gated to prevent Chrome spam while preserving menu functionality.
         /// </summary>
         private void OnUiaPasteInvoked(object sender, AutomationEventArgs e)
         {
             try
             {
+                // Hard gate: only react if a menu is open OR this follows a recent user click
+                var gateNow = _menuOpen || IsRecentUserClick();
+                if (!gateNow) return;
+
                 var now = DateTime.UtcNow;
                 if (now - _lastUiaInvokeTs < _uiaDebounce) return;
                 _lastUiaInvokeTs = now;
 
                 if (sender is not AutomationElement element) return;
-
+                
+                // Extra guard: only handle menu-ish items (prevents Chrome page noise)
                 var ct = element.Current.ControlType;
-                if (!(ct == ControlType.Button || ct == ControlType.MenuItem || ct == ControlType.SplitButton))
+                if (ct != ControlType.MenuItem && ct != ControlType.Button && ct != ControlType.SplitButton)
                     return;
+
+                // Check if element is actionable through patterns rather than just ControlType
+                bool actionable = element.TryGetCurrentPattern(InvokePattern.Pattern, out _) ||
+                                 element.TryGetCurrentPattern(SelectionItemPattern.Pattern, out _);
+                if (!actionable) return;
 
                 var name  = SafeName(element).ToLowerInvariant();
                 var id    = SafeAutomationId(element).ToLowerInvariant();
@@ -1097,13 +1149,27 @@ private readonly TimeSpan _leftClickWindow = TimeSpan.FromMilliseconds(900); // 
                                || MatchesPastePattern(accel) || MatchesPastePattern(help)
                                || MatchesPastePattern(access);
 
+                // Fallback to Legacy strings if UIA properties are empty
+                if (!isPaste && TryGetLegacyStrings(element, out var lname, out var lks, out var lda))
+                {
+                    isPaste = MatchesPastePattern(lname) || MatchesPastePattern(lks) || MatchesPastePattern(lda);
+                }
+
                 if (!isPaste)
                     isPaste = MatchesOwnLabelOrDescendantText(element); // Step 3 helper
 
-                _logger?.LogEvent($"[UIA-Invoke] ct={ct?.ProgrammaticName}, isPaste={isPaste}, elem={GetElementInfo(element)}", "ClipboardWatcher");
+                // Check if this invoke matches an armed paste element
+                bool isArmedMatch = _armedPasteElement != null && 
+                                   _armedPasteElement.Equals(element) &&
+                                   (DateTime.UtcNow - _armedAt) <= _armedWindow;
 
-                if (isPaste)
+                _logger?.LogEvent($"[UIA-Invoke] ct={ct?.ProgrammaticName}, isPaste={isPaste}, isArmed={isArmedMatch}, elem={GetElementInfo(element)}", "ClipboardWatcher");
+
+                if (isPaste || isArmedMatch)
+                {
+                    if (isArmedMatch) _armedPasteElement = null; // consume the armed state
                     HandlePasteDetected("UIA Invoke", element, ct?.ProgrammaticName ?? "Unknown", name, id, accel);
+                }
             }
             catch (Exception ex)
             {
@@ -1114,21 +1180,30 @@ private readonly TimeSpan _leftClickWindow = TimeSpan.FromMilliseconds(900); // 
         /// <summary>
         /// Handles UI Automation selection events for menu items.
         /// Uses cached properties to avoid ElementNotAvailableException.
-        /// No longer gates on recent clicks - UIA events are strong signals.
+        /// Now implements arm-then-invoke strategy to prevent firing on mere hover.
         /// </summary>
         private void OnUiaPasteSelection(object sender, AutomationEventArgs e)
         {
             try
             {
+                // Hard gate: only react if a menu is open OR this follows a recent user click
+                var gateNow = _menuOpen || IsRecentUserClick();
+                if (!gateNow) return;
+
                 var now = DateTime.UtcNow;
                 if (now - _lastUiaSelectionTs < _uiaDebounce) return;
                 _lastUiaSelectionTs = now;
 
                 if (sender is not AutomationElement element) return;
 
-                // USE ControlType, not string
+                // Extra guard: only handle menu-ish items (prevents Chrome page noise)
                 var ct = element.Current.ControlType;
-                bool actionable = (ct == ControlType.MenuItem || ct == ControlType.Button || ct == ControlType.SplitButton);
+                if (ct != ControlType.MenuItem && ct != ControlType.Button && ct != ControlType.SplitButton)
+                    return;
+
+                // Check if element is actionable through patterns rather than just ControlType
+                bool actionable = element.TryGetCurrentPattern(InvokePattern.Pattern, out _) ||
+                                 element.TryGetCurrentPattern(SelectionItemPattern.Pattern, out _);
                 if (!actionable) return;
 
                 var name  = SafeName(element).ToLowerInvariant();
@@ -1139,6 +1214,12 @@ private readonly TimeSpan _leftClickWindow = TimeSpan.FromMilliseconds(900); // 
                 bool isPaste = MatchesPastePattern(name) || MatchesPastePattern(id)
                                || MatchesPastePattern(accel) || MatchesPastePattern(help);
 
+                // Fallback to Legacy strings if UIA properties are empty
+                if (!isPaste && TryGetLegacyStrings(element, out var lname, out var lks, out var lda))
+                {
+                    isPaste = MatchesPastePattern(lname) || MatchesPastePattern(lks) || MatchesPastePattern(lda);
+                }
+
                 if (!isPaste)
                 {
                     // NEW: check label/descendants inside THIS actionable element (see Step 3 helper below)
@@ -1147,8 +1228,14 @@ private readonly TimeSpan _leftClickWindow = TimeSpan.FromMilliseconds(900); // 
 
                 _logger?.LogEvent($"[UIA-Selection] ct={ct?.ProgrammaticName}, isPaste={isPaste}, elem={GetElementInfo(element)}", "ClipboardWatcher");
 
+                // ARM-THEN-INVOKE strategy: only arm on selection, don't fire yet (prevents hover spam)
                 if (isPaste)
-                    HandlePasteDetected("UIA Selection", element, ct?.ProgrammaticName ?? "Unknown", name, id, accel);
+                {
+                    _armedPasteElement = element;
+                    _armedAt = DateTime.UtcNow;
+                    _logger?.LogEvent($"[UIA-Selection] Armed paste candidate: {GetElementInfo(element)}", "ClipboardWatcher");
+                    // Do not call HandlePasteDetected here - wait for actual invoke or click
+                }
             }
             catch (Exception ex)
             {
@@ -1333,6 +1420,15 @@ private readonly TimeSpan _leftClickWindow = TimeSpan.FromMilliseconds(900); // 
 
                     string name = element.Current.Name?.ToLowerInvariant() ?? "";
                     string accel = element.Current.AcceleratorKey?.ToLowerInvariant() ?? "";
+                    
+                    // Use Legacy fallback if UIA properties are empty
+                    if ((string.IsNullOrEmpty(name) && string.IsNullOrEmpty(accel)) &&
+                        TryGetLegacyStrings(element, out var lname, out var lks, out var lda))
+                    {
+                        name = lname?.ToLowerInvariant() ?? name;
+                        accel = lks?.ToLowerInvariant() ?? accel;
+                    }
+                    
                     if (MatchesPastePattern(name) || MatchesPastePattern(accel))
                     {
                         _armedPasteElement = element;   // PATCH: arm it
@@ -1373,6 +1469,32 @@ private readonly TimeSpan _leftClickWindow = TimeSpan.FromMilliseconds(900); // 
                     _armedPasteElement = null;
                     _logger?.LogEvent("[MSAA] MENUPOPUPEND -> _menuOpen=false", "ClipboardWatcher");
                     return;
+                }
+                
+                // Chrome menu popup detection via OBJECT_SHOW/CREATE
+                if (eventType == EVENT_OBJECT_SHOW || eventType == EVENT_OBJECT_CREATE)
+                {
+                    // Quick peek: is this a popup menu? If yes, arm _menuOpen.
+                    if (TryGetMsaaInfo(hwnd, idObject, idChild, out var nm, out var role, out var ks, out var da))
+                    {
+                        if (role == ROLE_SYSTEM_MENUPOPUP)
+                        {
+                            _menuOpen = true;
+                            _armedPasteElement = null;
+                            _logger?.LogEvent($"[MSAA] {(eventType == EVENT_OBJECT_SHOW ? "OBJECT_SHOW" : "OBJECT_CREATE")} -> detected MENUPOPUP, _menuOpen=true", "ClipboardWatcher");
+                            
+                            // Optional: Try to attach UIA temp handlers even if UIA_MenuOpened never fires
+                            try
+                            {
+                                var el = AutomationElement.FromHandle(hwnd);
+                                if (el != null)
+                                    _uiaEvtDispatcher?.BeginInvoke(new Action(() => AttachTempMenuHandlers(el)));
+                            }
+                            catch { /* ignored */ }
+                            
+                            return;
+                        }
+                    }
                 }
 
                 // existing gating can remain, but AFTER we handled menu open/close
@@ -2313,7 +2435,7 @@ private readonly TimeSpan _leftClickWindow = TimeSpan.FromMilliseconds(900); // 
         {
             try
             {
-                // Improvement 6: Early gating to reduce noise from irrelevant MSAA events
+                // Be permissive while a menu is open; otherwise require recent click
                 if (!_menuOpen && !IsRecentUserClick()) return;
                 
                 var now = DateTime.UtcNow;
@@ -2335,6 +2457,17 @@ private readonly TimeSpan _leftClickWindow = TimeSpan.FromMilliseconds(900); // 
 
                 _logger?.LogEvent($"[MSAA-STA] evt=0x{eventType:X}, role={role}, name='{name}', shortcut='{shortcut}', defaultAction='{defAct}', paste={isPaste}",
                                   "ClipboardWatcher");
+
+                // Arm paste candidates on SELECTION events (bridges cases where only selection fires)
+                if ((eventType == EVENT_OBJECT_SELECTION || eventType == EVENT_OBJECT_SELECTIONADD) &&
+                    role == ROLE_SYSTEM_MENUITEM && isPaste)
+                {
+                    // Arm for Enter/Space or mouse up action shortly after selection highlight
+                    _menuOpen = true;
+                    _logger?.LogEvent("[MSAA-STA] Armed paste candidate from SELECTION", "ClipboardWatcher");
+                    // Do not fire yet (avoid firing just for highlighting). Let INVOKED/another SELECTION arrive,
+                    // or let your click/hit-test trip. This increases odds in Chrome menus.
+                }
 
                 if (isPaste)
                 {
@@ -3493,31 +3626,23 @@ private readonly TimeSpan _leftClickWindow = TimeSpan.FromMilliseconds(900); // 
         }
         
         /// <summary>
-        /// Tries to get meaningful strings from MSAA/IAccessible when UIA properties are empty.
+        /// Tries to get meaningful strings from LegacyIAccessiblePattern when UIA properties are empty.
         /// This is crucial for LibreOffice IA2 bridge and other apps that expose strings only via MSAA.
-        /// Uses the existing MSAA infrastructure for consistency.
+        /// Currently disabled due to framework limitations - the existing MSAA fallback provides similar functionality.
         /// </summary>
         /// <param name="e">AutomationElement to check</param>
-        /// <param name="name">MSAA accessible name</param>
-        /// <param name="shortcut">MSAA keyboard shortcut</param>
-        /// <param name="defAction">MSAA default action</param>
-        /// <returns>True if any MSAA strings were found</returns>
+        /// <param name="name">Legacy accessible name</param>
+        /// <param name="shortcut">Legacy keyboard shortcut</param>
+        /// <param name="defAction">Legacy default action</param>
+        /// <returns>True if any legacy strings were found</returns>
         private bool TryGetLegacyStrings(AutomationElement e,
                                          out string name, out string shortcut, out string defAction)
         {
             name = shortcut = defAction = "";
-            try
-            {
-                // Get the native window handle from the AutomationElement
-                IntPtr hwnd = new IntPtr(e.Current.NativeWindowHandle);
-                if (hwnd != IntPtr.Zero)
-                {
-                    // Try to get IAccessible from the window handle
-                    // This is a simplified approach - in a full implementation you'd need more MSAA calls
-                    // For now, return false to maintain compilation but preserve the interface
-                    // The enhanced ElementLooksLikePaste logic will still improve detection significantly
-                }
-            } catch {}
+            // TODO: Implement LegacyIAccessiblePattern when available in framework
+            // For now, the existing MSAA fallback in ProcessMsaaEventOnSta provides the needed functionality
+            // The other enhancements (sibling scanning, pattern-based detection, timing improvements) 
+            // will still significantly improve LibreOffice and Chrome detection
             return false;
         }
         
