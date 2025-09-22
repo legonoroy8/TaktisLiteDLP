@@ -1169,51 +1169,49 @@ namespace TaktisLiteDLP
         }
         
         /// <summary>
-        /// Handle forget password - prompt for serial code validation
+        /// Handle forget password - prompt for serial code validation with new system
         /// </summary>
         private void ForgetPassword_Click(object sender, RoutedEventArgs e)
         {
             try
             {
-                // Show serial code input dialog
-                var serialCodeDialog = new SerialCodeInputDialog();
+                // Show serial code input dialog with new validation system
+                var serialCodeDialog = new SerialCodeInputDialog(_settingsManager, _logger);
                 serialCodeDialog.Owner = this;
                 
-                if (serialCodeDialog.ShowDialog() == true)
+                if (serialCodeDialog.ShowDialog() == true && serialCodeDialog.ValidationSuccessful)
                 {
-                    string enteredSerialCode = serialCodeDialog.EnteredSerialCode;
+                    // Validation was successful (either online or offline) - clear password
+                    _settingsManager.ClearPassword();
+                    UpdatePasswordUI();
                     
-                    if (_settingsManager.ValidateSerialCode(enteredSerialCode))
-                    {
-                        // Serial code is valid - clear password
-                        _settingsManager.ClearPassword();
-                        UpdatePasswordUI();
-                        
-                        MessageBox.Show(
-                            "Password has been successfully reset using the serial code.\n\n" +
-                            "You can now set a new password if desired.", 
-                            "Password Reset Successful", 
-                            MessageBoxButton.OK, 
-                            MessageBoxImage.Information);
-                        
-                        _hasUnsavedChanges = true;
-                        UpdateApplyButtonState();
-                    }
-                    else
-                    {
-                        MessageBox.Show(
-                            "Invalid serial code. Password reset failed.\n\n" +
-                            "Please contact your system administrator or check your software documentation for the correct serial code.", 
-                            "Invalid Serial Code", 
-                            MessageBoxButton.OK, 
-                            MessageBoxImage.Error);
-                    }
+                    MessageBox.Show(
+                        "Password has been successfully reset using the serial code.\n\n" +
+                        "You can now set a new password if desired.", 
+                        "Password Reset Successful", 
+                        MessageBoxButton.OK, 
+                        MessageBoxImage.Information);
+                    
+                    _hasUnsavedChanges = true;
+                    UpdateApplyButtonState();
                 }
+                else if (serialCodeDialog.ShowDialog() == true && !serialCodeDialog.ValidationSuccessful)
+                {
+                    // Dialog was closed but validation failed
+                    MessageBox.Show(
+                        "Serial code validation failed. Password was not reset.\n\n" +
+                        "Please verify your serial code and try again.", 
+                        "Password Reset Failed", 
+                        MessageBoxButton.OK, 
+                        MessageBoxImage.Warning);
+                }
+                // If dialog was cancelled (ShowDialog() == false), do nothing
             }
             catch (Exception ex)
             {
                 MessageBox.Show($"Error during password reset: {ex.Message}", "Error", 
                               MessageBoxButton.OK, MessageBoxImage.Error);
+                _logger?.LogEvent($"Error in password reset: {ex.Message}", "SettingsWindow", LogLevel.Error);
             }
         }
         

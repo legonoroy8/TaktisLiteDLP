@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Threading.Tasks;
 using TaktisLiteDLP;
 
 namespace TaktisLiteDLP
@@ -64,6 +65,9 @@ namespace TaktisLiteDLP
             _currentSettings = new TaktisSettings();
             InitializeLogging();
             LoadSettings();
+            
+            // Perform startup migration check
+            PerformStartupMigration();
         }
         
         private void InitializeLogging()
@@ -77,6 +81,48 @@ namespace TaktisLiteDLP
             {
                 // Failed to initialize logging - continue without it
                 System.Diagnostics.Debug.WriteLine($"Failed to initialize SettingsManager logging: {ex.Message}");
+            }
+        }
+        
+        /// <summary>
+        /// Performs migration tasks on startup for existing installations
+        /// </summary>
+        private void PerformStartupMigration()
+        {
+            try
+            {
+                // Check if we need to migrate from legacy serial key storage
+                if (!SecureStorage.HasValidSerialKey())
+                {
+                    // Check if user has been using the legacy master serial code
+                    // We can't directly detect this, but we can prepare for it
+                    _logger?.LogEvent("No secure serial key found - legacy migration will occur on first validation", "SettingsManager");
+                }
+                
+                // Clean up any old or invalid secure storage files
+                try
+                {
+                    int cleanedFiles = SecureStorage.CleanupOldStorage();
+                    if (cleanedFiles > 0)
+                    {
+                        _logger?.LogEvent($"Cleaned up {cleanedFiles} old secure storage files", "SettingsManager");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger?.LogEvent($"Error during storage cleanup: {ex.Message}", "SettingsManager", LogLevel.Warning);
+                }
+                
+                // Validate machine ID consistency
+                var machineId = MachineIdentifier.GetMachineId();
+                var shortId = MachineIdentifier.GetShortMachineId();
+                _logger?.LogEvent($"Machine ID initialized: {shortId}***", "SettingsManager");
+                
+                _logger?.LogEvent("Startup migration check completed", "SettingsManager");
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error during startup migration: {ex.Message}", "SettingsManager", LogLevel.Error);
             }
         }
         
@@ -399,7 +445,27 @@ namespace TaktisLiteDLP
         }
         
         /// <summary>
-        /// Gets or sets whether Bluetooth transfer prevention is enabled
+        /// Gets the current product version
+        /// </summary>
+        public string ProductVersion
+        {
+            get
+            {
+                try
+                {
+                    var assembly = System.Reflection.Assembly.GetExecutingAssembly();
+                    var version = assembly.GetName().Version;
+                    return version?.ToString() ?? "1.0.0.0";
+                }
+                catch
+                {
+                    return "1.0.0.0";
+                }
+            }
+        }
+        
+        /// <summary>
+        /// Gets or sets whether to enable screenshot prevention
         /// </summary>
         public bool BluetoothTransferPrevention
         {
@@ -762,7 +828,7 @@ namespace TaktisLiteDLP
         }
         
         /// <summary>
-        /// Validates the serial code for password recovery
+        /// Validates the serial code for password recovery and general authorization
         /// </summary>
         /// <param name="inputSerialCode">Serial code entered by user</param>
         /// <returns>True if serial code is valid</returns>
@@ -770,26 +836,113 @@ namespace TaktisLiteDLP
         {
             if (string.IsNullOrWhiteSpace(inputSerialCode))
                 return false;
+
+            try
+            {
+                // First check if we have a securely stored serial key
+                var secureSerialKeyData = SecureStorage.RetrieveSerialKey();
+                if (secureSerialKeyData != null)
+                {
+                    // Use the secure storage validation
+                    string cleanInput = inputSerialCode.Trim().Replace("-", "").ToUpperInvariant();
+                    string cleanStored = secureSerialKeyData.SerialKey.Replace("-", "").ToUpperInvariant();
+                    
+                    bool isValid = cleanInput == cleanStored;
+                    
+                    if (isValid)
+                    {
+                        _logger?.LogEvent("Serial code validated successfully using secure storage", "SettingsManager");
+                        SecureStorage.UpdateLastAccess();
+                    }
+                    else
+                    {
+                        _logger?.LogEvent("Invalid serial code attempted (secure storage)", "SettingsManager", LogLevel.Warning);
+                    }
+                    
+                    return isValid;
+                }
+                else
+                {
+                    // Fallback to legacy validation for backward compatibility
+                    return ValidateLegacySerialCode(inputSerialCode);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error during serial code validation: {ex.Message}", "SettingsManager", LogLevel.Error);
                 
-            // The stored serial code in encrypted form (change from default)
-            const string MASTER_SERIAL_CODE = "00000-00000-00000-00000-00000";
+                // Fallback to legacy validation on error
+                return ValidateLegacySerialCode(inputSerialCode);
+            }
+        }
+        
+        /// <summary>
+        /// Legacy serial code validation for backward compatibility
+        /// </summary>
+        /// <param name="inputSerialCode">Serial code to validate</param>
+        /// <returns>True if valid legacy serial code</returns>
+        private bool ValidateLegacySerialCode(string inputSerialCode)
+        {
+            // The legacy master serial code (should be migrated to secure storage)
+            const string LEGACY_MASTER_SERIAL_CODE = "00000-00000-00000-00000-00000";
             
             // Compare case-insensitive and remove any extra whitespace
             string cleanInput = inputSerialCode.Trim().ToUpperInvariant();
-            string cleanStored = MASTER_SERIAL_CODE.ToUpperInvariant();
+            string cleanStored = LEGACY_MASTER_SERIAL_CODE.ToUpperInvariant();
             
             bool isValid = cleanInput == cleanStored;
             
             if (isValid)
             {
-                _logger?.LogEvent("Serial code validated successfully for password recovery", "SettingsManager");
+                _logger?.LogEvent("Serial code validated successfully using legacy method", "SettingsManager");
+                
+                // Attempt to migrate legacy serial code to secure storage
+                TryMigrateLegacySerialCode(LEGACY_MASTER_SERIAL_CODE);
             }
             else
             {
-                _logger?.LogEvent("Invalid serial code attempted for password recovery", "SettingsManager", LogLevel.Warning);
+                _logger?.LogEvent("Invalid serial code attempted (legacy validation)", "SettingsManager", LogLevel.Warning);
             }
             
             return isValid;
+        }
+        
+        /// <summary>
+        /// Attempts to migrate a legacy serial code to secure storage
+        /// </summary>
+        /// <param name="legacySerialCode">The legacy serial code to migrate</param>
+        private void TryMigrateLegacySerialCode(string legacySerialCode)
+        {
+            try
+            {
+                // Only migrate if we don't already have secure storage
+                if (!SecureStorage.HasValidSerialKey())
+                {
+                    var secureData = new SecureStorage.SecureSerialKeyData
+                    {
+                        SerialKey = legacySerialCode,
+                        ValidationDate = DateTime.Now,
+                        MachineId = MachineIdentifier.GetMachineId(),
+                        UsedBy = Environment.UserName,
+                        ProductVersion = GetProductVersion(),
+                        IsLegacyKey = true,
+                        ExpirationDate = DateTime.MaxValue // Legacy keys don't expire
+                    };
+                    
+                    if (SecureStorage.StoreSerialKey(secureData))
+                    {
+                        _logger?.LogEvent("Successfully migrated legacy serial code to secure storage", "SettingsManager");
+                    }
+                    else
+                    {
+                        _logger?.LogEvent("Failed to migrate legacy serial code to secure storage", "SettingsManager", LogLevel.Warning);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error migrating legacy serial code: {ex.Message}", "SettingsManager", LogLevel.Error);
+            }
         }
         
         /// <summary>
@@ -807,6 +960,172 @@ namespace TaktisLiteDLP
                 ClearPassword();
                 _logger?.LogEvent("Password reset using valid serial code", "SettingsManager");
                 return true;
+            }
+        }
+        
+        /// <summary>
+        /// Stores a validated serial key securely using the SecureStorage system (async version)
+        /// </summary>
+        /// <param name="serialKey">The validated serial key to store</param>
+        /// <param name="record">The serial key record with additional metadata</param>
+        /// <returns>True if stored successfully, false otherwise</returns>
+        public async Task<bool> StoreValidatedSerialKeyAsync(string serialKey, SerialKeyRecord? record = null)
+        {
+            return await Task.Run(() => 
+            {
+                try
+                {
+                    var secureData = new SecureStorage.SecureSerialKeyData
+                    {
+                        SerialKey = serialKey,
+                        ValidationDate = DateTime.UtcNow,
+                        MachineId = MachineIdentifier.GetMachineId(),
+                        UsedBy = Environment.UserName,
+                        ProductVersion = ProductVersion,
+                        IsLegacyKey = record == null,
+                        CustomerEmail = record?.CustomerEmail,
+                        CompanyName = record?.CompanyName,
+                        ExpirationDate = DateTime.MaxValue // No expiration by default
+                    };
+                    
+                    return SecureStorage.StoreSerialKey(secureData);
+                }
+                catch (Exception ex)
+                {
+                    _logger?.LogEvent($"Error storing serial key securely: {ex.Message}", "SettingsManager", LogLevel.Error);
+                    return false;
+                }
+            });
+        }
+        
+        /// <summary>
+        /// Stores a validated serial key securely using the SecureStorage system
+        /// </summary>
+        /// <param name="serialKey">The serial key to store</param>
+        /// <param name="customerEmail">Optional customer email</param>
+        /// <param name="companyName">Optional company name</param>
+        /// <param name="expirationDate">Optional expiration date</param>
+        /// <returns>True if storage was successful</returns>
+        public bool StoreValidatedSerialKey(string serialKey, string? customerEmail = null, string? companyName = null, DateTime? expirationDate = null)
+        {
+            try
+            {
+                var secureData = new SecureStorage.SecureSerialKeyData
+                {
+                    SerialKey = serialKey,
+                    ValidationDate = DateTime.Now,
+                    MachineId = MachineIdentifier.GetMachineId(),
+                    UsedBy = Environment.UserName,
+                    ProductVersion = GetProductVersion(),
+                    IsLegacyKey = false,
+                    CustomerEmail = customerEmail,
+                    CompanyName = companyName,
+                    ExpirationDate = expirationDate ?? DateTime.MaxValue
+                };
+                
+                bool success = SecureStorage.StoreSerialKey(secureData);
+                
+                if (success)
+                {
+                    _logger?.LogEvent($"Serial key stored securely for user: {Environment.UserName}", "SettingsManager");
+                }
+                else
+                {
+                    _logger?.LogEvent("Failed to store serial key securely", "SettingsManager", LogLevel.Error);
+                }
+                
+                return success;
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error storing serial key: {ex.Message}", "SettingsManager", LogLevel.Error);
+                return false;
+            }
+        }
+        
+        /// <summary>
+        /// Checks if a valid serial key is stored locally
+        /// </summary>
+        /// <returns>True if a valid serial key is available</returns>
+        public bool HasValidSerialKey()
+        {
+            return SecureStorage.HasValidSerialKey();
+        }
+        
+        /// <summary>
+        /// Gets information about the stored serial key (without exposing the key itself)
+        /// </summary>
+        /// <returns>Serial key information or null if none stored</returns>
+        public SecureSerialKeyInfo? GetSerialKeyInfo()
+        {
+            try
+            {
+                var secureData = SecureStorage.RetrieveSerialKey();
+                if (secureData == null)
+                    return null;
+                
+                return new SecureSerialKeyInfo
+                {
+                    ValidationDate = secureData.ValidationDate,
+                    UsedBy = secureData.UsedBy,
+                    ProductVersion = secureData.ProductVersion,
+                    IsLegacyKey = secureData.IsLegacyKey,
+                    CustomerEmail = secureData.CustomerEmail,
+                    CompanyName = secureData.CompanyName,
+                    ExpirationDate = secureData.ExpirationDate,
+                    MachineId = MachineIdentifier.GetShortMachineId() // Only show short ID for security
+                };
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error retrieving serial key info: {ex.Message}", "SettingsManager", LogLevel.Error);
+                return null;
+            }
+        }
+        
+        /// <summary>
+        /// Clears stored serial key data
+        /// </summary>
+        /// <returns>True if cleared successfully</returns>
+        public bool ClearStoredSerialKey()
+        {
+            try
+            {
+                bool success = SecureStorage.DeleteSerialKey();
+                
+                if (success)
+                {
+                    _logger?.LogEvent("Stored serial key cleared successfully", "SettingsManager");
+                }
+                else
+                {
+                    _logger?.LogEvent("Failed to clear stored serial key", "SettingsManager", LogLevel.Warning);
+                }
+                
+                return success;
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error clearing serial key: {ex.Message}", "SettingsManager", LogLevel.Error);
+                return false;
+            }
+        }
+        
+        /// <summary>
+        /// Gets the current product version
+        /// </summary>
+        /// <returns>Product version string</returns>
+        private string GetProductVersion()
+        {
+            try
+            {
+                var assembly = System.Reflection.Assembly.GetExecutingAssembly();
+                var version = assembly.GetName().Version;
+                return version?.ToString() ?? "1.0.0.0";
+            }
+            catch
+            {
+                return "1.0.0.0";
             }
         }
         
@@ -1221,6 +1540,21 @@ namespace TaktisLiteDLP
         public object? OldValue { get; set; }
         public object? NewValue { get; set; }
         public bool RequiresRestart { get; set; } = false;
+    }
+    
+    /// <summary>
+    /// Public information about a stored serial key (without exposing the key itself)
+    /// </summary>
+    public class SecureSerialKeyInfo
+    {
+        public DateTime ValidationDate { get; set; }
+        public string UsedBy { get; set; } = string.Empty;
+        public string ProductVersion { get; set; } = string.Empty;
+        public bool IsLegacyKey { get; set; }
+        public string? CustomerEmail { get; set; }
+        public string? CompanyName { get; set; }
+        public DateTime ExpirationDate { get; set; }
+        public string MachineId { get; set; } = string.Empty; // Short machine ID for display
     }
     
     #endregion

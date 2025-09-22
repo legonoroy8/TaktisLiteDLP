@@ -537,6 +537,36 @@
                                          MouseLeftButtonDown="SerialCodeTextBox_MouseLeftButtonDown"
                                          Margin="0,0,0,15"/>
                                 
+                                <!-- Loading Progress -->
+                                <StackPanel Name="ValidationProgressPanel" Visibility="Collapsed" Margin="0,0,0,15">
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,8">
+                                        <Border Name="LoadingSpinner" Width="20" Height="20" Margin="0,0,8,0">
+                                            <Border.Background>
+                                                <RadialGradientBrush>
+                                                    <GradientStop Color="#FF4A9E9E" Offset="0"/>
+                                                    <GradientStop Color="Transparent" Offset="1"/>
+                                                </RadialGradientBrush>
+                                            </Border.Background>
+                                            <Border.RenderTransform>
+                                                <RotateTransform x:Name="SpinnerRotation" CenterX="10" CenterY="10"/>
+                                            </Border.RenderTransform>
+                                            <Border.Triggers>
+                                                <EventTrigger RoutedEvent="Border.Loaded">
+                                                    <BeginStoryboard Name="SpinnerStoryboard">
+                                                        <Storyboard RepeatBehavior="Forever">
+                                                            <DoubleAnimation Storyboard.TargetName="SpinnerRotation" 
+                                                                           Storyboard.TargetProperty="Angle" 
+                                                                           From="0" To="360" Duration="0:0:1"/>
+                                                        </Storyboard>
+                                                    </BeginStoryboard>
+                                                </EventTrigger>
+                                            </Border.Triggers>
+                                        </Border>
+                                        <TextBlock Name="ValidationStatusText" Text="Validating serial code..." 
+                                                   FontSize="13" Foreground="#FF4A9E9E" FontWeight="Medium"/>
+                                    </StackPanel>
+                                </StackPanel>
+                                
                                 <!-- Error Message -->
                                 <TextBlock Name="SerialCodeErrorMessage" 
                                            Text="❌ Invalid serial code. Please check and try again."
@@ -544,7 +574,45 @@
                                            Foreground="#FFDC3545"
                                            HorizontalAlignment="Center"
                                            Visibility="Collapsed"
-                                           Margin="0,0,0,13"/>
+                                           TextWrapping="Wrap"
+                                           TextAlignment="Center"
+                                           MaxWidth="400"
+                                           Margin="0,0,0,8"/>
+                                
+                                <!-- Network Error Retry Panel -->
+                                <StackPanel Name="NetworkErrorPanel" Visibility="Collapsed" Margin="0,0,0,13">
+                                    <TextBlock Text="🌐 Network Error - Unable to validate serial code"
+                                               FontSize="12" Foreground="#FFFF6F00" FontWeight="Medium"
+                                               HorizontalAlignment="Center" Margin="0,0,0,8"/>
+                                    <Button Name="RetryValidationButton" Content="🔄 Retry Validation" 
+                                            Width="140" Height="32" FontSize="12" FontWeight="Medium"
+                                            BorderThickness="2" Cursor="Hand"
+                                            Click="RetryValidation_Click">
+                                        <Button.Style>
+                                            <Style TargetType="Button">
+                                                <Setter Property="Template">
+                                                    <Setter.Value>
+                                                        <ControlTemplate TargetType="Button">
+                                                            <Border Name="border" CornerRadius="16" 
+                                                                    BorderBrush="#FFFF6F00" BorderThickness="2"
+                                                                    Background="Transparent" Padding="12,0">
+                                                                <ContentPresenter HorizontalAlignment="Center" 
+                                                                                  VerticalAlignment="Center"
+                                                                                  TextBlock.Foreground="#FFFF6F00"/>
+                                                            </Border>
+                                                            <ControlTemplate.Triggers>
+                                                                <Trigger Property="IsMouseOver" Value="True">
+                                                                    <Setter TargetName="border" Property="Background" Value="#FFFF6F00"/>
+                                                                    <Setter Property="Foreground" Value="White"/>
+                                                                </Trigger>
+                                                            </ControlTemplate.Triggers>
+                                                        </ControlTemplate>
+                                                    </Setter.Value>
+                                                </Setter>
+                                            </Style>
+                                        </Button.Style>
+                                    </Button>
+                                </StackPanel>
                                 
                                 <!-- Success Message -->
                                 <TextBlock Name="SerialCodeSuccessMessage" 

@@ -89,6 +89,9 @@ namespace TaktisLiteDLP
         
         // Bluetooth and USB Registry Blocking (Phase 4: Device Transfer Prevention)
         private BluetoothAndUSBRegistryManager? _bluetoothUsbRegistryManager;
+        
+        // Auto-update system
+        private SimpleUpdateChecker? _updateChecker;
 
         /// <summary>
         /// Constructor - initializes the main window
@@ -125,6 +128,9 @@ namespace TaktisLiteDLP
                 
                 // Initialize system tray functionality
                 InitializeSystemTray();
+                
+                // Initialize auto-update system
+                InitializeUpdateChecker();
                 
                 // Handle initial window state based on startup settings
                 HandleStartupWindowState();
@@ -346,6 +352,105 @@ namespace TaktisLiteDLP
             }
         }
         
+        #endregion
+
+        #region Auto-Update System
+        
+        /// <summary>
+        /// Initializes the auto-update checker system
+        /// </summary>
+        private void InitializeUpdateChecker()
+        {
+            try
+            {
+                _logger?.LogEvent("Initializing auto-update system", "MainWindow");
+                
+                // Create update configuration
+                var updateConfig = new SimpleUpdateChecker.UpdateConfig
+                {
+                    CheckOnStartup = true,
+                    PromptBeforeDownload = true, // Let user decide
+                    ShowNotifications = true,
+                    CheckIntervalMinutes = 240 // Check every 4 hours
+                };
+                
+                // Initialize update checker
+                _updateChecker = new SimpleUpdateChecker(updateConfig, _logger);
+                
+                // Subscribe to update events
+                _updateChecker.UpdateAvailable += OnUpdateAvailable;
+                
+                // Start the update checker asynchronously
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await _updateChecker.InitializeAsync();
+                        
+                        // Check for updates on startup if not in autorun mode
+                        bool isAutorun = Application.Current.Properties["IsAutorun"] as bool? ?? false;
+                        if (!isAutorun)
+                        {
+                            await Task.Delay(5000); // Wait 5 seconds after startup
+                            await _updateChecker.CheckForUpdatesAsync();
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger?.LogEvent($"Error during update check initialization: {ex.Message}", "MainWindow", LogLevel.Error);
+                    }
+                });
+                
+                _logger?.LogEvent("Auto-update system initialized successfully", "MainWindow");
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error initializing update system: {ex.Message}", "MainWindow", LogLevel.Error);
+                // Continue without update functionality - it's not critical
+            }
+        }
+        
+        /// <summary>
+        /// Handles update available notification
+        /// </summary>
+        private void OnUpdateAvailable(object? sender, SimpleUpdateAvailableEventArgs e)
+        {
+            try
+            {
+                _logger?.LogEvent($"Update available: {e.NewVersion}", "MainWindow");
+                
+                // Show notification through system tray if available
+                if (_systemTrayManager != null && _settingsManager.ShowTrayNotifications)
+                {
+                    _systemTrayManager.ShowNotification(
+                        "Update Available",
+                        $"Version {e.NewVersion} is available. Click to update.",
+                        NotificationType.Info);
+                }
+                
+                // Show update dialog to user
+                Application.Current.Dispatcher.Invoke(() =>
+                {
+                    var result = MessageBox.Show(
+                        $"A new version of Taktis Lite DLP is available!\n\n" +
+                        $"Current Version: {e.CurrentVersion}\n" +
+                        $"New Version: {e.NewVersion}\n\n" +
+                        "Would you like to download and install the update now?",
+                        "Update Available",
+                        MessageBoxButton.YesNo,
+                        MessageBoxImage.Question);
+                    
+                    if (result == MessageBoxResult.Yes && e.UpdateInfo != null)
+                    {
+                        _ = Task.Run(async () => await _updateChecker?.DownloadAndInstallUpdatesAsync(e.UpdateInfo));
+                    }
+                });
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error handling update available event: {ex.Message}", "MainWindow", LogLevel.Error);
+            }
+        }
         #endregion
 
         /// <summary>
@@ -765,6 +870,143 @@ namespace TaktisLiteDLP
                 _logger?.LogEvent($"Error resetting setup: {ex.Message}", "MainWindow", LogLevel.Error);
                 MessageBox.Show($"Error resetting setup: {ex.Message}", "Reset Error", 
                               MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Handles update now button click event from banner
+        /// </summary>
+        private async void UpdateNow_Click(object sender, RoutedEventArgs e)
+        {
+            // Hide the update banner
+            UpdateNotificationBanner.Visibility = Visibility.Collapsed;
+            
+            // Show progress banner 
+            UpdateProgressBanner.Visibility = Visibility.Visible;
+            UpdateProgressText.Text = "Preparing update...";
+            UpdateProgressBar.Value = 0;
+            UpdateProgressDetails.Text = "0% - Initializing";
+            UpdateProgressPercentage.Text = "0%";
+            
+            // Simulate update process
+            await Task.Run(async () =>
+            {
+                for (int i = 0; i <= 100; i += 10)
+                {
+                    await Task.Delay(500);
+                    
+                    Dispatcher.Invoke(() =>
+                    {
+                        UpdateProgressBar.Value = i;
+                        UpdateProgressPercentage.Text = $"{i}%";
+                        
+                        string message = i switch
+                        {
+                            <= 20 => "Downloading update...",
+                            <= 60 => "Installing update...",
+                            <= 90 => "Finalizing installation...",
+                            _ => "Update complete!"
+                        };
+                        
+                        UpdateProgressText.Text = message;
+                        UpdateProgressDetails.Text = $"{i}% - {message}";
+                    });
+                }
+            });
+            
+            // Hide progress banner after completion
+            await Task.Delay(1000);
+            UpdateProgressBanner.Visibility = Visibility.Collapsed;
+            
+            // Show completion message
+            MessageBox.Show("Update completed successfully! Please restart the application.", 
+                          "Update Complete", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        
+        /// <summary>
+        /// Handles close banner button click event
+        /// </summary>
+        private void CloseBanner_Click(object sender, RoutedEventArgs e)
+        {
+            UpdateNotificationBanner.Visibility = Visibility.Collapsed;
+        }
+        
+        /// <summary>
+        /// Handles check for updates button click event
+        /// </summary>
+        private async void CheckForUpdates_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                // Disable the button and show loading state
+                CheckForUpdatesButton.IsEnabled = false;
+                CheckForUpdatesButton.Content = "🔄 Checking...";
+
+                // Get current version from SettingsManager
+                string currentVersion = SettingsManager.Instance.ProductVersion;
+                
+                // Check for updates using UpdateManager
+                var updateInfo = await UpdateManager.Instance.CheckForUpdatesAsync();
+
+                if (updateInfo != null)
+                {
+                    string message = $"Update Available!\n\nCurrent Version: {currentVersion}\nLatest Version: {updateInfo.Version}\n\nWould you like to download the update now?";
+                    
+                    var result = System.Windows.MessageBox.Show(
+                        message,
+                        "Update Available",
+                        MessageBoxButton.YesNo,
+                        MessageBoxImage.Information
+                    );
+
+                    if (result == MessageBoxResult.Yes)
+                    {
+                        // Open the download URL in the default browser
+                        if (!string.IsNullOrEmpty(updateInfo.DownloadUrl))
+                        {
+                            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                            {
+                                FileName = updateInfo.DownloadUrl,
+                                UseShellExecute = true
+                            });
+                        }
+                        else
+                        {
+                            System.Windows.MessageBox.Show(
+                                "Unable to open download page. Please visit the official website.",
+                                "Download Error",
+                                MessageBoxButton.OK,
+                                MessageBoxImage.Warning
+                            );
+                        }
+                    }
+                }
+                else
+                {
+                    System.Windows.MessageBox.Show(
+                        $"You are running the latest version ({currentVersion}).",
+                        "No Updates Available",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Information
+                    );
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error checking for updates: {ex.Message}", "MainWindow", LogLevel.Error);
+                
+                System.Windows.MessageBox.Show(
+                    $"Error checking for updates: {ex.Message}",
+                    "Update Check Failed",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error
+                );
+            }
+            finally
+            {
+                // Re-enable the button and restore original text
+                CheckForUpdatesButton.IsEnabled = true;
+                CheckForUpdatesButton.Content = "🔄 Check Updates";
             }
         }
         

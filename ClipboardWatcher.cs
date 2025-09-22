@@ -196,6 +196,17 @@ namespace Taktis_Lite_DLP
         // DPI-related APIs for HiDPI hit-test conversion
         [DllImport("user32.dll")]
         private static extern uint GetDpiForWindow(IntPtr hWnd);
+        
+        // MSAA API declarations for LibreOffice fallback
+        [DllImport("oleacc.dll")]
+        private static extern int AccessibleObjectFromWindow(IntPtr hwnd, uint dwObjectID, 
+            [MarshalAs(UnmanagedType.LPStruct)] Guid riid, out IntPtr ppvObject);
+            
+        [DllImport("oleacc.dll")]
+        private static extern int AccessibleObjectFromPoint(POINT pt, out IntPtr ppacc, out object pvarChild);
+        
+        private static readonly Guid IID_IAccessible = new Guid("{618736e0-3c3d-11cf-810c-00aa00389b71}");
+        private const uint OBJID_CLIENT = 0xFFFFFFFC;
 
         private const uint PROCESS_QUERY_INFORMATION = 0x0400;
         private const uint PROCESS_VM_READ = 0x0010;
@@ -311,6 +322,12 @@ namespace Taktis_Lite_DLP
             new System.Text.RegularExpressions.Regex(@"\bincolla\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase), // Italian
             new System.Text.RegularExpressions.Regex(@"\b(粘贴|貼上|ペースト)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase), // Chinese/Japanese
             new System.Text.RegularExpressions.Regex(@"\bвставить\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase), // Russian
+            // Additional language coverage
+            new System.Text.RegularExpressions.Regex(@"\bplakken\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase), // Dutch
+            new System.Text.RegularExpressions.Regex(@"\bwklej\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase), // Polish
+            new System.Text.RegularExpressions.Regex(@"\bvložit\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase), // Czech
+            new System.Text.RegularExpressions.Regex(@"\byapıştır\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase), // Turkish
+            new System.Text.RegularExpressions.Regex(@"\b붙여넣기\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase), // Korean
             new System.Text.RegularExpressions.Regex(@"paste\s*special", System.Text.RegularExpressions.RegexOptions.IgnoreCase),
             new System.Text.RegularExpressions.Regex(@"paste\s*format", System.Text.RegularExpressions.RegexOptions.IgnoreCase),
             new System.Text.RegularExpressions.Regex(@"paste\s*values", System.Text.RegularExpressions.RegexOptions.IgnoreCase)
@@ -1129,15 +1146,10 @@ private readonly TimeSpan _leftClickWindow = TimeSpan.FromMilliseconds(1800); //
 
                 if (sender is not AutomationElement element) return;
                 
-                // Extra guard: only handle menu-ish items (prevents Chrome page noise)
+                // Check if element is actionable instead of strict ControlType gating
+                if (!IsActionable(element)) return;
+                
                 var ct = element.Current.ControlType;
-                if (ct != ControlType.MenuItem && ct != ControlType.Button && ct != ControlType.SplitButton)
-                    return;
-
-                // Check if element is actionable through patterns rather than just ControlType
-                bool actionable = element.TryGetCurrentPattern(InvokePattern.Pattern, out _) ||
-                                 element.TryGetCurrentPattern(SelectionItemPattern.Pattern, out _);
-                if (!actionable) return;
 
                 var name  = SafeName(element).ToLowerInvariant();
                 var id    = SafeAutomationId(element).ToLowerInvariant();
@@ -1163,6 +1175,26 @@ private readonly TimeSpan _leftClickWindow = TimeSpan.FromMilliseconds(1800); //
                                    _armedPasteElement.Equals(element) &&
                                    (DateTime.UtcNow - _armedAt) <= _armedWindow;
 
+                // If not classified as paste and not armed, try hit-test fallback at last click location
+                if (!isPaste && !isArmedMatch)
+                {
+                    // Check if we have a recent click location to test
+                    if (IsRecentUserClick())
+                    {
+                        _logger?.LogEvent($"[UIA-Invoke] Fallback: hit-test at last click location ({_lastLButtonUpPt.x},{_lastLButtonUpPt.y})", "ClipboardWatcher");
+                        
+                        // Queue hit-test at last click point as fallback
+                        if (_hitWorkerRunning && _hitQueue != null)
+                        {
+                            try
+                            {
+                                _hitQueue.Add((_lastLButtonUpPt, DateTime.UtcNow));
+                            }
+                            catch (InvalidOperationException) { /* Queue closed */ }
+                        }
+                    }
+                }
+                
                 _logger?.LogEvent($"[UIA-Invoke] ct={ct?.ProgrammaticName}, isPaste={isPaste}, isArmed={isArmedMatch}, elem={GetElementInfo(element)}", "ClipboardWatcher");
 
                 if (isPaste || isArmedMatch)
@@ -1196,15 +1228,10 @@ private readonly TimeSpan _leftClickWindow = TimeSpan.FromMilliseconds(1800); //
 
                 if (sender is not AutomationElement element) return;
 
-                // Extra guard: only handle menu-ish items (prevents Chrome page noise)
+                // Check if element is actionable instead of strict ControlType gating
+                if (!IsActionable(element)) return;
+                
                 var ct = element.Current.ControlType;
-                if (ct != ControlType.MenuItem && ct != ControlType.Button && ct != ControlType.SplitButton)
-                    return;
-
-                // Check if element is actionable through patterns rather than just ControlType
-                bool actionable = element.TryGetCurrentPattern(InvokePattern.Pattern, out _) ||
-                                 element.TryGetCurrentPattern(SelectionItemPattern.Pattern, out _);
-                if (!actionable) return;
 
                 var name  = SafeName(element).ToLowerInvariant();
                 var id    = SafeAutomationId(element).ToLowerInvariant();
@@ -1226,6 +1253,26 @@ private readonly TimeSpan _leftClickWindow = TimeSpan.FromMilliseconds(1800); //
                     isPaste = MatchesOwnLabelOrDescendantText(element);
                 }
 
+                // If not classified as paste, try hit-test fallback at last click location
+                if (!isPaste)
+                {
+                    // Check if we have a recent click location to test
+                    if (IsRecentUserClick())
+                    {
+                        _logger?.LogEvent($"[UIA-Selection] Fallback: hit-test at last click location ({_lastLButtonUpPt.x},{_lastLButtonUpPt.y})", "ClipboardWatcher");
+                        
+                        // Queue hit-test at last click point as fallback
+                        if (_hitWorkerRunning && _hitQueue != null)
+                        {
+                            try
+                            {
+                                _hitQueue.Add((_lastLButtonUpPt, DateTime.UtcNow));
+                            }
+                            catch (InvalidOperationException) { /* Queue closed */ }
+                        }
+                    }
+                }
+                
                 _logger?.LogEvent($"[UIA-Selection] ct={ct?.ProgrammaticName}, isPaste={isPaste}, elem={GetElementInfo(element)}", "ClipboardWatcher");
 
                 // ARM-THEN-INVOKE strategy: only arm on selection, don't fire yet (prevents hover spam)
@@ -1283,6 +1330,7 @@ private readonly TimeSpan _leftClickWindow = TimeSpan.FromMilliseconds(1800); //
         
         /// <summary>
         /// Schedules a deferred menu rescan to allow virtualized menus time to populate.
+        /// Enhanced with retry logic for Chrome's delayed menu population.
         /// </summary>
         private void ScheduleMenuRescan(AutomationElement? menu)
         {
@@ -1290,9 +1338,23 @@ private readonly TimeSpan _leftClickWindow = TimeSpan.FromMilliseconds(1800); //
 
             _menuScanTimer?.Stop();
             _menuScanTimer = new System.Windows.Threading.DispatcherTimer(
-                TimeSpan.FromMilliseconds(50), // small defer so items exist
+                TimeSpan.FromMilliseconds(100), // Increased from 50ms to 100ms
                 System.Windows.Threading.DispatcherPriority.Background,
-                (s, a) => { _menuScanTimer?.Stop(); AttachTempMenuHandlers(menu); },
+                (s, a) => { 
+                    _menuScanTimer?.Stop(); 
+                    AttachTempMenuHandlers(menu);
+                    
+                    // Schedule a second scan for Chrome's delayed population
+                    var retryTimer = new System.Windows.Threading.DispatcherTimer(
+                        TimeSpan.FromMilliseconds(200),
+                        System.Windows.Threading.DispatcherPriority.Background,
+                        (s2, a2) => {
+                            ((System.Windows.Threading.DispatcherTimer)s2).Stop();
+                            _logger?.LogEvent("[Chrome Retry] Performing second menu scan for delayed population", "ClipboardWatcher");
+                            AttachTempMenuHandlers(menu); // Second attempt
+                        },
+                        _uiaEvtDispatcher ?? System.Windows.Threading.Dispatcher.CurrentDispatcher);
+                },
                 _uiaEvtDispatcher ?? System.Windows.Threading.Dispatcher.CurrentDispatcher);
         }
         
@@ -1314,13 +1376,16 @@ private readonly TimeSpan _leftClickWindow = TimeSpan.FromMilliseconds(1800); //
 
                 // use a Condition + FindAll: more stable than manual BFS
                 // Enhanced: Subscribe to ALL actionable items, not just those that look like paste
+                // Added more control types for Chrome compatibility
                 var isActionable = new OrCondition(
                     new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.MenuItem),
                     new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
                     new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.SplitButton),
                     new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem),
                     new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.DataItem),
-                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Custom));
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Custom),
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text), // Chrome labels
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Hyperlink)); // Chrome links
 
                 var cr = new CacheRequest();
                 cr.Add(AutomationElement.NameProperty);
@@ -1377,6 +1442,27 @@ private readonly TimeSpan _leftClickWindow = TimeSpan.FromMilliseconds(1800); //
         {
             try
             {
+                // If there's an armed paste element when menu closes, fire the paste event
+                if (_armedPasteElement != null && 
+                    (DateTime.UtcNow - _armedAt) <= _armedWindow)
+                {
+                    try
+                    {
+                        var element = _armedPasteElement;
+                        var ct = element.Current.ControlType;
+                        var name = SafeName(element);
+                        var id = SafeAutomationId(element);
+                        var accel = SafeAcceleratorKey(element);
+                        
+                        _logger?.LogEvent($"[UIA-MenuClose] Consuming armed paste element: {GetElementInfo(element)}", "ClipboardWatcher");
+                        HandlePasteDetected("UIA Menu Close", element, ct?.ProgrammaticName ?? "Unknown", name, id, accel);
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger?.LogEvent($"Error handling armed paste on menu close: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+                    }
+                }
+                
                 _menuOpen = false;
                 _armedPasteElement = null;
                 
@@ -3628,7 +3714,7 @@ private readonly TimeSpan _leftClickWindow = TimeSpan.FromMilliseconds(1800); //
         /// <summary>
         /// Tries to get meaningful strings from LegacyIAccessiblePattern when UIA properties are empty.
         /// This is crucial for LibreOffice IA2 bridge and other apps that expose strings only via MSAA.
-        /// Currently disabled due to framework limitations - the existing MSAA fallback provides similar functionality.
+        /// Enhanced with direct MSAA API fallback for LibreOffice compatibility.
         /// </summary>
         /// <param name="e">AutomationElement to check</param>
         /// <param name="name">Legacy accessible name</param>
@@ -3639,16 +3725,65 @@ private readonly TimeSpan _leftClickWindow = TimeSpan.FromMilliseconds(1800); //
                                          out string name, out string shortcut, out string defAction)
         {
             name = shortcut = defAction = "";
-            // TODO: Implement LegacyIAccessiblePattern when available in framework
-            // For now, the existing MSAA fallback in ProcessMsaaEventOnSta provides the needed functionality
-            // The other enhancements (sibling scanning, pattern-based detection, timing improvements) 
-            // will still significantly improve LibreOffice and Chrome detection
+            try
+            {
+                // First try direct MSAA fallback for LibreOffice
+                if (TryGetMsaaStrings(e, out name, out shortcut, out defAction))
+                    return true;
+                
+                return false;
+            }
+            catch { /* ignored */ }
+            return false;
+        }
+        
+        /// <summary>
+        /// Tries to get accessible strings via direct MSAA COM interface.
+        /// This provides LibreOffice IA2 bridge compatibility when UIA patterns fail.
+        /// </summary>
+        private bool TryGetMsaaStrings(AutomationElement e, out string name, out string shortcut, out string defAction)
+        {
+            name = shortcut = defAction = "";
+            try
+            {
+                var hwnd = new IntPtr(e.Current.NativeWindowHandle);
+                if (hwnd == IntPtr.Zero) return false;
+                
+                // Try to get IAccessible object from the window
+                if (AccessibleObjectFromWindow(hwnd, OBJID_CLIENT, IID_IAccessible, out IntPtr pAccessible) == 0)
+                {
+                    var accessible = Marshal.GetObjectForIUnknown(pAccessible) as IAccessible;
+                    if (accessible != null)
+                    {
+                        try
+                        {
+                            name = accessible.get_accName(0) ?? "";
+                            shortcut = accessible.get_accKeyboardShortcut(0) ?? "";
+                            defAction = accessible.get_accDefaultAction(0) ?? "";
+                            
+                            System.Diagnostics.Debug.WriteLine($"[MSAA] Retrieved: Name='{name}', Shortcut='{shortcut}', Action='{defAction}'");
+                            return !string.IsNullOrEmpty(name) || !string.IsNullOrEmpty(shortcut) || !string.IsNullOrEmpty(defAction);
+                        }
+                        finally
+                        {
+                            Marshal.ReleaseComObject(accessible);
+                        }
+                    }
+                    Marshal.Release(pAccessible);
+                }
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[MSAA] Error: {ex.Message}");
+            }
             return false;
         }
         
         /// <summary>
         /// Checks if an automation element is actionable (can be clicked/invoked).
         /// Enhanced to include pattern-based detection for Custom/ListItem/DataItem controls.
+        /// Now includes TogglePattern for broader coverage (e.g., toggle buttons).
+        /// Includes diagnostic logging to understand LibreOffice control properties.
         /// </summary>
         /// <param name="e">AutomationElement to check</param>
         /// <returns>True if element is actionable</returns>
@@ -3657,12 +3792,52 @@ private readonly TimeSpan _leftClickWindow = TimeSpan.FromMilliseconds(1800); //
             try
             {
                 var t = e.Current.ControlType;
+                var name = "";
+                var id = "";
+                var framework = "";
+                
+                try { name = e.Current.Name ?? ""; } catch { }
+                try { id = e.Current.AutomationId ?? ""; } catch { }
+                try { framework = e.Current.FrameworkId ?? ""; } catch { }
+                
+                // Standard actionable types
                 if (t == ControlType.Button || t == ControlType.MenuItem || t == ControlType.SplitButton)
+                {
+                    System.Diagnostics.Debug.WriteLine($"[IsActionable] ACCEPTED standard: Type={t?.ProgrammaticName}, Name='{name}', ID='{id}', Framework='{framework}'");
                     return true;
-                return e.TryGetCurrentPattern(InvokePattern.Pattern, out _) ||
-                       e.TryGetCurrentPattern(SelectionItemPattern.Pattern, out _);
+                }
+                
+                // Accept Custom controls if they have a meaningful name (likely LibreOffice)
+                if (t == ControlType.Custom && !string.IsNullOrWhiteSpace(name))
+                {
+                    System.Diagnostics.Debug.WriteLine($"[IsActionable] ACCEPTED custom with name: Type={t?.ProgrammaticName}, Name='{name}', ID='{id}', Framework='{framework}'");
+                    return true;
+                }
+                
+                // Pattern-based detection
+                bool hasInvoke = e.TryGetCurrentPattern(InvokePattern.Pattern, out _);
+                bool hasSelection = e.TryGetCurrentPattern(SelectionItemPattern.Pattern, out _);
+                bool hasToggle = e.TryGetCurrentPattern(TogglePattern.Pattern, out _);
+                
+                bool hasAnyPattern = hasInvoke || hasSelection || hasToggle;
+                
+                if (hasAnyPattern)
+                {
+                    System.Diagnostics.Debug.WriteLine($"[IsActionable] ACCEPTED by pattern: Type={t?.ProgrammaticName}, Name='{name}', ID='{id}', Framework='{framework}', Patterns=I:{hasInvoke},S:{hasSelection},T:{hasToggle}");
+                }
+                else if (!string.IsNullOrWhiteSpace(name) || !string.IsNullOrWhiteSpace(id))
+                {
+                    // Log rejections of elements that have names/IDs but no patterns
+                    System.Diagnostics.Debug.WriteLine($"[IsActionable] REJECTED (no patterns): Type={t?.ProgrammaticName}, Name='{name}', ID='{id}', Framework='{framework}', Patterns=I:{hasInvoke},S:{hasSelection},T:{hasToggle}");
+                }
+                
+                return hasAnyPattern;
             }
-            catch { return false; }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[IsActionable] EXCEPTION: {ex.Message}");
+                return false;
+            }
         }
         
         /// <summary>

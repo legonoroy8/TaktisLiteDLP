@@ -29,6 +29,7 @@
             <!-- Row Definitions with better proportions -->
             <Grid.RowDefinitions>
                 <RowDefinition Height="80"/>  <!-- Header -->
+                <RowDefinition Height="Auto"/> <!-- Update Banner -->
                 <RowDefinition Height="*"/>   <!-- Main Content -->
                 <RowDefinition Height="80"/>  <!-- Footer -->
             </Grid.RowDefinitions>
@@ -74,8 +75,130 @@
                 </StackPanel>
             </Grid>
             
+            <!-- Update Notification Banner -->
+            <Border Name="UpdateNotificationBanner" Grid.Row="1" 
+                    Background="#FF4A90E2" CornerRadius="0" 
+                    Padding="15,10" Margin="0" Visibility="Collapsed">
+                <Border.Effect>
+                    <DropShadowEffect Color="#FF4A90E2" Opacity="0.3" ShadowDepth="2" BlurRadius="5"/>
+                </Border.Effect>
+                
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    
+                    <!-- Update Icon -->
+                    <TextBlock Grid.Column="0" Text="🔄" FontSize="18" 
+                               Foreground="White" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                    
+                    <!-- Update Message -->
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                        <TextBlock Name="UpdateMessageText" Text="A new update is available!" 
+                                   FontSize="14" FontWeight="SemiBold" Foreground="White"/>
+                        <TextBlock Name="UpdateDetailsText" Text="Version X.X.X is ready to install" 
+                                   FontSize="12" Foreground="#FFE8F4FD" Margin="0,2,0,0"/>
+                    </StackPanel>
+                    
+                    <!-- Update Actions -->
+                    <Button Name="UpdateNowButton" Grid.Column="2" Content="Update Now" 
+                            Width="100" Height="30" Margin="10,0,10,0"
+                            FontSize="12" FontWeight="Medium" Cursor="Hand"
+                            Background="White" Foreground="#FF4A90E2" BorderThickness="0" 
+                            Click="UpdateNow_Click">
+                        <Button.Style>
+                            <Style TargetType="Button">
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="Button">
+                                            <Border Name="border" CornerRadius="15" 
+                                                    Background="{TemplateBinding Background}"
+                                                    Padding="12,6">
+                                                <ContentPresenter HorizontalAlignment="Center" 
+                                                                  VerticalAlignment="Center"/>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="border" Property="Background" Value="#FFF8F8F8"/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </Button.Style>
+                    </Button>
+                    
+                    <!-- Close Banner Button -->
+                    <Button Name="CloseBannerButton" Grid.Column="3" Content="✕" 
+                            Width="25" Height="25" FontSize="12" FontWeight="Bold"
+                            Background="Transparent" Foreground="White" BorderThickness="0" 
+                            Cursor="Hand" Click="CloseBanner_Click">
+                        <Button.Style>
+                            <Style TargetType="Button">
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="Button">
+                                            <Border Name="border" CornerRadius="12" 
+                                                    Background="Transparent" Padding="5">
+                                                <ContentPresenter HorizontalAlignment="Center" 
+                                                                  VerticalAlignment="Center"/>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="border" Property="Background" Value="#33FFFFFF"/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </Button.Style>
+                    </Button>
+                </Grid>
+            </Border>
+            
+            <!-- Update Progress Banner -->
+            <Border Name="UpdateProgressBanner" Grid.Row="1" 
+                    Background="#FF28A745" CornerRadius="0" 
+                    Padding="15,10" Margin="0" Visibility="Collapsed">
+                <Border.Effect>
+                    <DropShadowEffect Color="#FF28A745" Opacity="0.3" ShadowDepth="2" BlurRadius="5"/>
+                </Border.Effect>
+                
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    
+                    <!-- Progress Icon -->
+                    <TextBlock Grid.Column="0" Text="⬇️" FontSize="18" 
+                               Foreground="White" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                    
+                    <!-- Progress Info -->
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                        <TextBlock Name="UpdateProgressText" Text="Downloading update..." 
+                                   FontSize="14" FontWeight="SemiBold" Foreground="White"/>
+                        <ProgressBar Name="UpdateProgressBar" Height="4" Margin="0,5,0,0" 
+                                     Background="#44FFFFFF" Foreground="White" BorderThickness="0"/>
+                        <TextBlock Name="UpdateProgressDetails" Text="0% - 0 MB / 0 MB" 
+                                   FontSize="11" Foreground="#FFE8F8EA" Margin="0,2,0,0"/>
+                    </StackPanel>
+                    
+                    <!-- Progress Percentage -->
+                    <TextBlock Name="UpdateProgressPercentage" Grid.Column="2" Text="0%" 
+                               FontSize="16" FontWeight="Bold" Foreground="White" 
+                               VerticalAlignment="Center" Margin="10,0,0,0"/>
+                </Grid>
+            </Border>
+            
             <!-- Main Content Area with modern card design -->
-            <Grid Grid.Row="1" Margin="40,20,40,20">
+            <Grid Grid.Row="2" Margin="40,20,40,20">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
@@ -278,7 +401,7 @@
             </Grid>
             
             <!-- Footer with modern action buttons -->
-            <Grid Grid.Row="2" Background="Transparent" Margin="40,0,40,20">
+            <Grid Grid.Row="3" Background="Transparent" Margin="40,0,40,20">
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
                     <!-- Settings Button -->
                     <Button Content="⚙️ Settings" Width="140" Height="45" 
@@ -340,8 +463,42 @@
                         </Button.Style>
                     </Button>
                     
+                    <!-- Check for Updates Button -->
+                    <Button Name="CheckForUpdatesButton" Content="🔄 Check Updates" Width="140" Height="45" 
+                            FontSize="14" FontWeight="Medium" Margin="0,0,15,0"
+                            BorderThickness="2" Cursor="Hand"
+                            Click="CheckForUpdates_Click">
+                        <Button.Style>
+                            <Style TargetType="Button">
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="Button">
+                                            <Border Name="border" CornerRadius="22" 
+                                                    BorderBrush="#FF6A5ACD" BorderThickness="2"
+                                                    Background="Transparent" Padding="15,0">
+                                                <ContentPresenter Name="contentPresenter" HorizontalAlignment="Center" 
+                                                                  VerticalAlignment="Center"
+                                                                  TextBlock.Foreground="#FF6A5ACD"/>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="border" Property="Background" Value="#FF6A5ACD"/>
+                                                    <Setter TargetName="contentPresenter" Property="TextBlock.Foreground" Value="White"/>
+                                                </Trigger>
+                                                <Trigger Property="IsEnabled" Value="False">
+                                                    <Setter TargetName="border" Property="BorderBrush" Value="#FFCCCCCC"/>
+                                                    <Setter TargetName="contentPresenter" Property="TextBlock.Foreground" Value="#FFCCCCCC"/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </Button.Style>
+                    </Button>
+                    
                     <!-- Reset Setup Button (Temporary) -->
-                    <Button Content="🔄 Reset Setup" Width="140" Height="45" 
+                    <Button Content="🔄 Reset Setup" Width="140" Height="45"
                             FontSize="14" FontWeight="Medium"
                             BorderThickness="2" Cursor="Hand"
                             Click="ResetSetup_Click">

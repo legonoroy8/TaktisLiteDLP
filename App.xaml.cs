@@ -45,6 +45,7 @@ namespace TaktisLiteDLP
         /// <param name="e">Startup event arguments</param>
         protected override void OnStartup(StartupEventArgs e)
         {
+            
             // Check for autorun argument before any other processing
             bool isAutorun = e.Args != null && e.Args.Any(arg => 
                 string.Equals(arg, "--autorun", StringComparison.OrdinalIgnoreCase));

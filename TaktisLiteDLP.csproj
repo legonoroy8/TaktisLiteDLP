@@ -26,10 +26,14 @@
   <ItemGroup>
     <Resource Include="logo.png" />
     <EmbeddedResource Include="logo.ico" />
+    <!-- SECURITY: service-credentials.json removed from embedded resources -->
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="Google.Apis.Auth" Version="1.71.0" />
+    <PackageReference Include="Google.Apis.Sheets.v4" Version="1.70.0.3819" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="9.0.8" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
   </ItemGroup>
 
   <ItemGroup>
@@ -46,12 +50,9 @@
     </PropertyGroup>
     
     <!-- Publish the startup stub project as a self-contained single-file executable -->
-    <Exec Command="dotnet publish $(MSBuildProjectDirectory)\StartupStub\TaktisLiteDLP.StartupStub.csproj --configuration $(Configuration) --output $(OutputPath) --verbosity quiet" 
-          Condition="!Exists('$(StartupStubTargetPath)')" />
+    <Exec Command="dotnet publish $(MSBuildProjectDirectory)\StartupStub\TaktisLiteDLP.StartupStub.csproj --configuration $(Configuration) --output $(OutputPath) --verbosity quiet" Condition="!Exists('$(StartupStubTargetPath)')" />
     
-    <Message Text="Published startup stub to '$(StartupStubTargetPath)'" 
-             Condition="Exists('$(StartupStubTargetPath)')" 
-             Importance="high" />
+    <Message Text="Published startup stub to '$(StartupStubTargetPath)'" Condition="Exists('$(StartupStubTargetPath)')" Importance="high" />
   </Target>
 
 </Project>

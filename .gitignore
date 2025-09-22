@@ -419,3 +419,40 @@ $RECYCLE.BIN/
 
 # Windows shortcuts
 *.lnk
+
+# ==========================================
+# SECURITY: Critical files to never commit
+# ==========================================
+
+# Google API credentials and service accounts
+service-credentials.json
+*-credentials.json
+*-service-account.json
+api-credentials.json
+google-credentials.json
+
+# Encrypted credential storage
+encrypted_credentials.dat
+credentials.encrypted
+*.encrypted
+
+# Certificate and private key files
+*.p12
+*.key
+*.pem
+*.crt
+private_key.*
+certificate.*
+*.cer
+*.der
+
+# Squirrel/NuGet packaging artifacts
+Releases/
+*.nupkg
+*.delta
+RELEASES
+
+# Local configuration with potential secrets
+appsettings.local.json
+config.local.json
+local.settings.json

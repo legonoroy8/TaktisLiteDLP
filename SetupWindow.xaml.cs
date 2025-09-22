@@ -1,6 +1,9 @@
 // SetupWindow.xaml.cs - Code-behind for the initial setup UI
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Net.Http;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -12,14 +15,117 @@ namespace TaktisLiteDLP
     {
         private int _currentPage = 1;
         private const int TotalPages = 7;
+        
+        // Validation service components
+        private SerialKeyValidator? _validator;
+        private ISerialKeyRepository? _repository;
+        private Logger? _logger;
+        
+        // Track validation state
+        private bool _isValidating = false;
+        private string _lastValidatedKey = string.Empty;
 
         public SetupWindow()
         {
             InitializeComponent();
             UpdatePageIndicator();
             
+            // Initialize validation services
+            InitializeValidationServices();
+            
             // Ensure proper initial button states
             UpdateCarousel();
+        }
+        
+        /// <summary>
+        /// Sets up secure credentials if they don't exist
+        /// SECURITY: Stores credentials securely using DPAPI encryption
+        /// </summary>
+        private async Task SetupSecureCredentialsAsync()
+        {
+            try
+            {
+                // Check if credentials are already set up
+                if (SecureCredentialManager.HasCredentials())
+                {
+                    _logger?.LogEvent("Credentials already exist, skipping setup", "SetupWindow");
+                    return;
+                }
+                
+                // Read the credentials JSON file and store it securely
+                var credentialsPath = System.IO.Path.Combine(System.AppDomain.CurrentDomain.BaseDirectory, "service-credentials.json");
+                if (System.IO.File.Exists(credentialsPath))
+                {
+                    var credentialsJson = await System.IO.File.ReadAllTextAsync(credentialsPath);
+                    SecureCredentialManager.StoreCredentials(credentialsJson);
+                    _logger?.LogEvent("Credentials stored securely", "SetupWindow");
+                    
+                    // Delete the plain text file for security
+                    try
+                    {
+                        System.IO.File.Delete(credentialsPath);
+                        _logger?.LogEvent("Plain text credentials file deleted for security", "SetupWindow");
+                    }
+                    catch
+                    {
+                        _logger?.LogEvent("Warning: Could not delete plain text credentials file", "SetupWindow", LogLevel.Warning);
+                    }
+                }
+                else
+                {
+                    _logger?.LogEvent("No credentials file found - Google Sheets integration will not be available", "SetupWindow", LogLevel.Warning);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error setting up secure credentials: {ex.Message}", "SetupWindow", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Initializes the validation services for serial key validation
+        /// </summary>
+        private async void InitializeValidationServices()
+        {
+            try
+            {
+                // Initialize logger
+                _logger = new Logger();
+                
+                // Set up secure credentials first
+                await SetupSecureCredentialsAsync();
+                
+                // Create repository configuration
+                var repoConfig = new GoogleSheetsSerialKeyRepository.GoogleSheetsConfig
+                {
+                    SpreadsheetId = "1AeDlJP71OgJg3vfXMNWuWkGFHAuvRPDncPimSkXJEw0", // Your Google Sheets ID
+                    SheetName = "Sheet1",
+                    ApplicationName = "TaktisLiteDLP",
+                    MaxRetryAttempts = 3
+                };
+                
+                // Initialize repository
+                _repository = new GoogleSheetsSerialKeyRepository(repoConfig);
+                
+                // Create validator configuration
+                var validatorConfig = new SerialKeyValidator.SerialKeyValidatorConfig
+                {
+                    EnableLegacyKeySupport = true,
+                    MarkKeysAsUsed = true,
+                    MachineId = MachineIdentifier.GetMachineId(),
+                    StrictFormatValidation = true
+                };
+                
+                // Initialize validator
+                _validator = new SerialKeyValidator(_repository, validatorConfig, _logger);
+                
+                _logger.LogEvent("Validation services initialized successfully", "SetupWindow");
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Failed to initialize validation services: {ex.Message}", "SetupWindow", LogLevel.Error);
+                // Continue without validation services - will fall back to legacy validation
+            }
         }
 
         #region Window Chrome Methods
@@ -156,15 +262,27 @@ namespace TaktisLiteDLP
             // Remove all non-alphanumeric characters for processing
             string cleanText = System.Text.RegularExpressions.Regex.Replace(textBox.Text.ToUpper(), "[^A-Z0-9]", "");
             
-            // Format the text with dashes every 5 characters
-            string formattedText = "";
-            for (int i = 0; i < cleanText.Length && i < 25; i++)
+            // Format the text with dashes every 5 characters (always display with dashes)
+            string formattedText = SerialKeyValidator.FormatSerialKeyForDisplay(cleanText.PadRight(25, 'X').Substring(0, 25));
+            
+            // If user has entered actual content, don't show the X placeholders
+            if (cleanText.Length > 0)
             {
-                if (i > 0 && i % 5 == 0)
+                string partialFormatted = "";
+                for (int i = 0; i < cleanText.Length && i < 25; i++)
                 {
-                    formattedText += "-";
+                    if (i > 0 && i % 5 == 0)
+                    {
+                        partialFormatted += "-";
+                    }
+                    partialFormatted += cleanText[i];
                 }
-                formattedText += cleanText[i];
+                formattedText = partialFormatted;
+            }
+            else
+            {
+                // Show placeholder format when empty
+                formattedText = "XXXXX-XXXXX-XXXXX-XXXXX-XXXXX";
             }
 
             // Update textbox without triggering this event again
@@ -173,35 +291,229 @@ namespace TaktisLiteDLP
             textBox.TextChanged += SerialCodeTextBox_TextChanged;
 
             // Restore cursor position, accounting for added dashes
-            int dashesBeforeCursor = (cursorPosition / 6) + ((cursorPosition % 6 == 0 && cursorPosition > 0) ? -1 : 0);
+            int dashesBeforeCursor = 0;
+            if (cleanText.Length > 0)
+            {
+                int effectiveCursor = Math.Min(cursorPosition, formattedText.Length);
+                dashesBeforeCursor = formattedText.Take(effectiveCursor).Count(c => c == '-');
+            }
             int newCursorPosition = Math.Min(cursorPosition + dashesBeforeCursor, formattedText.Length);
             textBox.SelectionStart = newCursorPosition;
+            
+            // Clear previous validation messages when user types
+            HideAllValidationMessages();
         }
 
-        private void VerifySerialCode_Click(object sender, RoutedEventArgs e)
+        private async void VerifySerialCode_Click(object sender, RoutedEventArgs e)
         {
-            string serialCode = SerialCodeTextBox.Text;
-            var settingsManager = SettingsManager.Instance;
-
-            if (settingsManager.ValidateSerialCode(serialCode))
+            await ValidateSerialCodeAsync();
+        }
+        
+        /// <summary>
+        /// Validates the serial code using the new validation service
+        /// </summary>
+        private async Task ValidateSerialCodeAsync()
+        {
+            if (_isValidating) return; // Prevent multiple simultaneous validations
+            
+            try
             {
-                // Correct serial code - show success message and enable Next button
-                SerialCodeErrorMessage.Visibility = Visibility.Collapsed;
-                SerialCodeSuccessMessage.Visibility = Visibility.Visible;
-                NextButton.IsEnabled = true;
+                _isValidating = true;
+                string userInput = SerialCodeTextBox.Text;
+                _lastValidatedKey = userInput;
                 
-                // Log successful verification
-                System.Diagnostics.Debug.WriteLine("Serial code verified successfully");
+                // Show loading state
+                ShowValidationProgress("Validating serial code...");
+                VerifySerialCodeButton.IsEnabled = false;
+                
+                ValidationResult result;
+                
+                // Try new validation service first, fall back to legacy if needed
+                if (_validator != null)
+                {
+                    _logger?.LogEvent($"Using new validation service for serial key validation", "SetupWindow");
+                    result = await _validator.ValidateSerialKeyAsync(userInput);
+                }
+                else
+                {
+                    _logger?.LogEvent($"Falling back to legacy validation service", "SetupWindow");
+                    result = await ValidateWithLegacyServiceAsync(userInput);
+                }
+                
+                // Handle validation result
+                await HandleValidationResult(result);
+            }
+            catch (HttpRequestException httpEx)
+            {
+                _logger?.LogEvent($"Network error during validation: {httpEx.Message}", "SetupWindow", LogLevel.Warning);
+                ShowNetworkError();
+            }
+            catch (TaskCanceledException timeoutEx)
+            {
+                _logger?.LogEvent($"Validation timeout: {timeoutEx.Message}", "SetupWindow", LogLevel.Warning);
+                ShowNetworkError("Request timed out. Please check your internet connection and try again.");
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error during validation: {ex.Message}", "SetupWindow", LogLevel.Error);
+                ShowValidationError($"An unexpected error occurred: {ex.Message}");
+            }
+            finally
+            {
+                _isValidating = false;
+                HideValidationProgress();
+                VerifySerialCodeButton.IsEnabled = true;
+            }
+        }
+
+        /// <summary>
+        /// Legacy validation fallback for when the new service is unavailable
+        /// </summary>
+        private async Task<ValidationResult> ValidateWithLegacyServiceAsync(string userInput)
+        {
+            return await Task.Run(() =>
+            {
+                var settingsManager = SettingsManager.Instance;
+                bool isValid = settingsManager.ValidateSerialCode(userInput);
+                
+                if (isValid)
+                {
+                    var record = new SerialKeyRecord(userInput, "Valid", 0);
+                    return ValidationResult.Success(userInput, record, "Serial key validated using legacy service");
+                }
+                else
+                {
+                    return ValidationResult.Failure(userInput, ValidationStatus.NotFound, "Invalid serial key");
+                }
+            });
+        }
+        
+        /// <summary>
+        /// Handles the result of serial key validation
+        /// </summary>
+        private async Task HandleValidationResult(ValidationResult result)
+        {
+            if (result.IsValid)
+            {
+                // Success - store the key securely and enable Next button
+                try
+                {
+                    var settingsManager = SettingsManager.Instance;
+                    await settingsManager.StoreValidatedSerialKeyAsync(result.SerialKey, result.Record);
+                    
+                    ShowValidationSuccess("✅ Serial code validated successfully!");
+                    NextButton.IsEnabled = true;
+                    
+                    _logger?.LogEvent("Serial code validation successful", "SetupWindow");
+                }
+                catch (Exception ex)
+                {
+                    _logger?.LogEvent($"Error storing validated serial key: {ex.Message}", "SetupWindow", LogLevel.Error);
+                    ShowValidationError("Serial key is valid but could not be stored. Please try again.");
+                }
             }
             else
             {
-                // Incorrect serial code - show error and keep Next button disabled
-                SerialCodeErrorMessage.Visibility = Visibility.Visible;
-                SerialCodeSuccessMessage.Visibility = Visibility.Collapsed;
+                // Failure - show appropriate error message
+                string errorMessage = GetUserFriendlyErrorMessage(result);
+                ShowValidationError(errorMessage);
                 NextButton.IsEnabled = false;
+                
+                _logger?.LogEvent($"Serial code validation failed: {result.Message}", "SetupWindow", LogLevel.Warning);
             }
         }
-
+        
+        /// <summary>
+        /// Gets a user-friendly error message based on validation result
+        /// </summary>
+        private string GetUserFriendlyErrorMessage(ValidationResult result)
+        {
+            return result.Status switch
+            {
+                ValidationStatus.InvalidFormat => "❌ Invalid serial key format. Please enter a 25-character code.",
+                ValidationStatus.NotFound => "❌ Serial key not found. Please check your code and try again.",
+                ValidationStatus.Used => $"❌ This serial key has already been used. {result.Message}",
+                ValidationStatus.Revoked => "❌ This serial key has been revoked and cannot be used.",
+                ValidationStatus.Expired => "❌ This serial key has expired and cannot be used.",
+                ValidationStatus.Error => $"❌ Validation error: {result.Message}",
+                _ => "❌ Invalid serial key. Please check your code and try again."
+            };
+        }
+        
+        /// <summary>
+        /// Shows validation progress with loading spinner
+        /// </summary>
+        private void ShowValidationProgress(string message)
+        {
+            HideAllValidationMessages();
+            ValidationStatusText.Text = message;
+            ValidationProgressPanel.Visibility = Visibility.Visible;
+        }
+        
+        /// <summary>
+        /// Hides validation progress
+        /// </summary>
+        private void HideValidationProgress()
+        {
+            ValidationProgressPanel.Visibility = Visibility.Collapsed;
+        }
+        
+        /// <summary>
+        /// Shows validation success message
+        /// </summary>
+        private void ShowValidationSuccess(string message)
+        {
+            HideAllValidationMessages();
+            SerialCodeSuccessMessage.Text = message;
+            SerialCodeSuccessMessage.Visibility = Visibility.Visible;
+        }
+        
+        /// <summary>
+        /// Shows validation error message
+        /// </summary>
+        private void ShowValidationError(string message)
+        {
+            HideAllValidationMessages();
+            SerialCodeErrorMessage.Text = message;
+            SerialCodeErrorMessage.Visibility = Visibility.Visible;
+        }
+        
+        /// <summary>
+        /// Shows network error with retry option
+        /// </summary>
+        private void ShowNetworkError(string? customMessage = null)
+        {
+            HideAllValidationMessages();
+            if (!string.IsNullOrEmpty(customMessage))
+            {
+                var textBlock = NetworkErrorPanel.Children.OfType<TextBlock>().FirstOrDefault();
+                if (textBlock != null)
+                {
+                    textBlock.Text = $"🌐 {customMessage}";
+                }
+            }
+            NetworkErrorPanel.Visibility = Visibility.Visible;
+        }
+        
+        /// <summary>
+        /// Hides all validation messages
+        /// </summary>
+        private void HideAllValidationMessages()
+        {
+            ValidationProgressPanel.Visibility = Visibility.Collapsed;
+            SerialCodeErrorMessage.Visibility = Visibility.Collapsed;
+            SerialCodeSuccessMessage.Visibility = Visibility.Collapsed;
+            NetworkErrorPanel.Visibility = Visibility.Collapsed;
+        }
+        
+        /// <summary>
+        /// Handles retry validation button click
+        /// </summary>
+        private async void RetryValidation_Click(object sender, RoutedEventArgs e)
+        {
+            await ValidateSerialCodeAsync();
+        }
+        
         /// <summary>
         /// Handle mouse left button down on SerialCodeTextBox to select all text
         /// </summary>
@@ -304,6 +616,34 @@ namespace TaktisLiteDLP
             }
         }
 
+        #endregion
+        
+        #region Cleanup and Disposal
+        
+        /// <summary>
+        /// Handles window closing to clean up resources
+        /// </summary>
+        protected override void OnClosed(EventArgs e)
+        {
+            try
+            {
+                // Dispose of validation services
+                _validator?.Dispose();
+                _repository?.Dispose();
+                _logger?.Dispose();
+                
+                _logger?.LogEvent("SetupWindow closed and resources disposed", "SetupWindow");
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"Error during SetupWindow cleanup: {ex.Message}");
+            }
+            finally
+            {
+                base.OnClosed(e);
+            }
+        }
+        
         #endregion
     }
 }
