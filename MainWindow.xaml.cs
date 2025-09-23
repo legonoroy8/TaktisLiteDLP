@@ -1717,23 +1717,12 @@ namespace TaktisLiteDLP
                 string fileInfo = !string.IsNullOrEmpty(e.AccessedFilePath) ? $"File: {e.AccessedFilePath}" : "File: Unknown";
                 _logger?.LogEvent($"Clipboard violation detected: Process '{e.SourceProcess}' (PID: {e.ProcessId}) attempted to copy from vault. {fileInfo}. Operation: {e.OperationType}", "ClipboardWatcher", LogLevel.Warning);
                 
-                // Update UI on main thread (prevent cross-thread issues)
+                // Update UI on main thread (prevent cross-thread issues) - TELEMETRY ONLY
                 Dispatcher.Invoke(() =>
                 {
-                    // Show simple alert message with copy source path
+                    // Log telemetry only - no UI alert (handled by ClipboardWatcher internally)
                     string sourcePath = !string.IsNullOrEmpty(e.AccessedFilePath) ? e.AccessedFilePath : "Unknown file";
-                    string alertMessage = $"Copy on protected data detected. Path: {sourcePath}";
-                    
-                    try
-                    {
-                        MessageBox.Show(alertMessage, "Protected Data Copy Detected", MessageBoxButton.OK, MessageBoxImage.Warning);
-                    }
-                    catch (Exception alertEx)
-                    {
-                        _logger?.LogEvent($"Error showing clipboard alert: {alertEx.Message}", "MainWindow", LogLevel.Error);
-                    }
-                    
-                    _logger?.LogEvent($"Alert shown: {alertMessage}", "MainWindow");
+                    _logger?.LogEvent($"Clipboard violation telemetry: Copy on protected data detected. Path: {sourcePath}", "MainWindow");
                     
                     // Update protection status
                     UpdateProtectionStatusWithActivity(true, $"Clipboard: {System.IO.Path.GetFileNameWithoutExtension(e.SourceProcess)}");

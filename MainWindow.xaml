@@ -405,6 +405,7 @@
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
                 
                 <StackPanel Grid.Row="0" Orientation="Horizontal" HorizontalAlignment="Center">
@@ -469,8 +470,8 @@
                     </Button>
                     
                     <!-- Check for Updates Button -->
-                    <Button Name="CheckForUpdatesButton" Content="🔄 Check Updates" Width="140" Height="45" 
-                            FontSize="14" FontWeight="Medium" Margin="0,0,15,0"
+                    <Button Name="CheckForUpdatesButton" Content="🔄 Check Updates" Width="150" Height="45"
+                            FontSize="14" FontWeight="Medium"
                             BorderThickness="2" Cursor="Hand"
                             Click="CheckForUpdates_Click">
                         <Button.Style>
@@ -479,15 +480,15 @@
                                     <Setter.Value>
                                         <ControlTemplate TargetType="Button">
                                             <Border Name="border" CornerRadius="22" 
-                                                    BorderBrush="#FF6A5ACD" BorderThickness="2"
+                                                    BorderBrush="#FF4A9E9E" BorderThickness="2"
                                                     Background="Transparent" Padding="15,0">
                                                 <ContentPresenter Name="contentPresenter" HorizontalAlignment="Center" 
                                                                   VerticalAlignment="Center"
-                                                                  TextBlock.Foreground="#FF6A5ACD"/>
+                                                                  TextBlock.Foreground="#FF4A9E9E"/>
                                             </Border>
                                             <ControlTemplate.Triggers>
                                                 <Trigger Property="IsMouseOver" Value="True">
-                                                    <Setter TargetName="border" Property="Background" Value="#FF6A5ACD"/>
+                                                    <Setter TargetName="border" Property="Background" Value="#FF4A9E9E"/>
                                                     <Setter TargetName="contentPresenter" Property="TextBlock.Foreground" Value="White"/>
                                                 </Trigger>
                                                 <Trigger Property="IsEnabled" Value="False">
@@ -501,7 +502,10 @@
                             </Style>
                         </Button.Style>
                     </Button>
-                    
+                </StackPanel>
+                
+                <!-- Reset Setup Button Row -->
+                <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,10,0,0">
                     <!-- Reset Setup Button (Temporary) -->
                     <Button Name="ResetSetupButton" Content="🔄 Reset Setup" Width="140" Height="45"
                             FontSize="14" FontWeight="Medium"
@@ -534,7 +538,7 @@
                 </StackPanel>
                 
                 <!-- Update Transparency Note -->
-                <TextBlock Grid.Row="1" HorizontalAlignment="Center" 
+                <TextBlock Grid.Row="2" HorizontalAlignment="Center"
                            FontSize="11" Foreground="#FF888888" 
                            Margin="0,12,0,0" FontStyle="Italic">
                     <Run Text="Updates are downloaded securely from "/>

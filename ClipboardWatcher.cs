@@ -103,8 +103,38 @@ namespace Taktis_Lite_DLP
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool CloseHandle(IntPtr hObject);
 
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+
+        [DllImport("user32.dll")]
+        private static extern uint MapVirtualKey(uint uCode, uint uMapType);
+
+        [DllImport("user32.dll")] 
+        private static extern bool SetForegroundWindow(IntPtr hWnd);
+        
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter,
+            int X, int Y, int cx, int cy, uint uFlags);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+        private static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
+
+        private const uint SWP_NOSIZE = 0x0001;
+        private const uint SWP_NOMOVE = 0x0002;
+        private const uint SWP_NOACTIVATE = 0x0010;
+        private const uint SWP_SHOWWINDOW = 0x0040;
+
+        private const int SW_SHOWNOACTIVATE = 4;
+
         private const uint PROCESS_QUERY_INFORMATION = 0x0400;
         private const uint PROCESS_VM_READ = 0x0010;
+        private const int INPUT_KEYBOARD = 1;
+        private const uint KEYEVENTF_KEYUP = 0x0002;
+        private const uint KEYEVENTF_SCANCODE = 0x0008;
+        private const uint MAPVK_VK_TO_VSC = 0x00;
+        private const byte VK_Z = 0x5A;
 
         // Structure for keyboard input
         [StructLayout(LayoutKind.Sequential)]
@@ -115,6 +145,51 @@ namespace Taktis_Lite_DLP
             public uint flags;
             public uint time;
             public IntPtr dwExtraInfo;
+        }
+
+        // --- FIX: make INPUT match native size (include all union arms) ---
+        [StructLayout(LayoutKind.Sequential)]
+        private struct INPUT
+        {
+            public int type;                 // 1 = keyboard
+            public InputUnion U;
+        }
+
+        [StructLayout(LayoutKind.Explicit)]
+        private struct InputUnion
+        {
+            [FieldOffset(0)] public MOUSEINPUT mi;
+            [FieldOffset(0)] public KEYBDINPUT ki;
+            [FieldOffset(0)] public HARDWAREINPUT hi;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MOUSEINPUT
+        {
+            public int dx;
+            public int dy;
+            public int mouseData;
+            public int dwFlags;
+            public int time;
+            public IntPtr dwExtraInfo;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct KEYBDINPUT
+        {
+            public ushort wVk;
+            public ushort wScan;
+            public uint dwFlags;
+            public uint time;
+            public IntPtr dwExtraInfo;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct HARDWAREINPUT
+        {
+            public int uMsg;
+            public short wParamL;
+            public short wParamH;
         }
 
         private delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
@@ -180,6 +255,18 @@ namespace Taktis_Lite_DLP
         private DateTime _lastPasteEventUtc = DateTime.MinValue;
         private readonly TimeSpan _pasteEventDebounce = TimeSpan.FromMilliseconds(250);
         private string _lastPasteSignature = "";
+        
+        // Global free-period across all PIDs (using ticks for thread safety)
+        private long _freeUntilTicks = DateTime.MinValue.Ticks;
+        
+        /// <summary>
+        /// Thread-safe property to get/set the free period end time.
+        /// </summary>
+        private DateTime FreeUntilUtc
+        {
+            get => new DateTime(Interlocked.Read(ref _freeUntilTicks));
+            set => Interlocked.Exchange(ref _freeUntilTicks, value.Ticks);
+        }
 
         // -------------------- Events (as in your backup) --------------------
 
@@ -433,25 +520,13 @@ namespace Taktis_Lite_DLP
 
                 _logger?.LogEvent($"[SRC] Resolved='{resolved ?? "<none>"}' | SourceProtected={_lastCopyWasProtected}", "ClipboardWatcher");
                 
-                // If protected, trigger violation handling if needed
+                // If protected, log for telemetry only - visible alert happens on paste (H path)
                 if (_lastCopyWasProtected && !IsAuthorizedProcess(processPath))
                 {
-                    var clipboardContent = await GetClipboardContentSummaryAsync();
                     var operationType = await DetermineOperationTypeAsync();
                     
-                    // Trigger violation event for UI handling
-                    ClipboardViolationDetected?.Invoke(this, new ClipboardViolationEventArgs
-                    {
-                        SourceProcess = processPath,
-                        ProcessId = processId,
-                        ContentSummary = clipboardContent,
-                        Timestamp = DateTime.Now,
-                        VaultPath = _vaultPath,
-                        AccessedFilePath = resolved,
-                        OperationType = operationType
-                    });
-
-                    _logger?.LogEvent($"CLIPBOARD VIOLATION: Process {processPath} copied data from vault file: {resolved ?? "Unknown"}", "ClipboardWatcher", LogLevel.Warning);
+                    // Telemetry only at copy-time; visible alert happens on paste (H path)
+                    _logger?.LogEvent($"COPY OF PROTECTED DATA: {processPath} → {resolved ?? "Unknown"} ({operationType})", "ClipboardWatcher", LogLevel.Warning);
                 }
             }
             catch (Exception ex)
@@ -517,6 +592,13 @@ namespace Taktis_Lite_DLP
         {
             try
             {
+                // Check if within global free period - skip H processing
+                if (DateTime.UtcNow <= FreeUntilUtc)
+                {
+                    _logger?.LogEvent("[H] Paste allowed: within global free period", "ClipboardWatcher");
+                    return;
+                }
+                
                 // simple de-dupe: (method + foreground pid)
                 var hwnd = GetForegroundWindow();
                 GetWindowThreadProcessId(hwnd, out uint pid);
@@ -831,14 +913,12 @@ namespace Taktis_Lite_DLP
                     $"Final Decision: {finalResultText}";
                 
                 _logger?.LogEvent(msg.Replace('\n', ' '), "ClipboardWatcher");
-                if (finalDecision == FinalDecision.Flag)
-                {
-                    ShowAlert(msg);   // keep only this case
-                }
                 
-                // Raise violation event if decision is to flag (paste-side violation)
                 if (finalDecision == FinalDecision.Flag)
                 {
+                    _logger?.LogEvent($"[H] FLAGGED → undo + authorization dialog", "ClipboardWatcher");
+
+                    // optional telemetry (no UI)
                     ClipboardViolationDetected?.Invoke(this, new ClipboardViolationEventArgs
                     {
                         SourceProcess = d.ExePath ?? "Unknown",
@@ -849,6 +929,12 @@ namespace Taktis_Lite_DLP
                         AccessedFilePath = evidence.ResolvedPath,
                         OperationType = "Paste Operation"
                     });
+
+                    HandlePasteFlagged(d, evidence);
+                }
+                else
+                {
+                    // ALLOW: no alerts/popups
                 }
             }
             catch (Exception ex)
@@ -2063,6 +2149,355 @@ namespace Taktis_Lite_DLP
             return false;
         }
 
+        // -------------------- Free Period Management --------------------
+
+        /// <summary>
+        /// TTL (pull from settings; fallback 15s)
+        /// </summary>
+        private TimeSpan FreePeriodTtl =>
+            TimeSpan.FromSeconds(Math.Max(0, GetIntSetting("ClipboardFreePeriodSeconds", 15)));
+        
+        /// <summary>
+        /// Paste commit delay - time to wait for app to process paste before sending undo
+        /// </summary>
+        private int PasteCommitDelayMs => GetIntSetting("PasteCommitDelayMs", 80);
+
+        private int GetIntSetting(string name, int @default)
+        {
+            try
+            {
+                var p = _settingsManager?.GetType().GetProperty(name);
+                if (p != null && p.PropertyType == typeof(int))
+                    return (int)(p.GetValue(_settingsManager) ?? @default);
+            }
+            catch { }
+            return @default;
+        }
+
+        private void BeginFreePeriod()
+        {
+            FreeUntilUtc = DateTime.UtcNow + FreePeriodTtl;
+            _logger?.LogEvent($"[H] Free period started for {FreePeriodTtl.TotalSeconds:N0}s (global)", "ClipboardWatcher");
+        }
+
+        // -------------------- SendInput Helpers --------------------
+
+        private static ushort ToScan(int vk) => (ushort)MapVirtualKey((uint)vk, MAPVK_VK_TO_VSC);
+        
+        private static INPUT DownScan(int vk) => new INPUT
+        {
+            type = INPUT_KEYBOARD,
+            U = new InputUnion { ki = new KEYBDINPUT { wVk = 0, wScan = ToScan(vk), dwFlags = KEYEVENTF_SCANCODE } }
+        };
+        
+        private static INPUT UpScan(int vk) => new INPUT
+        {
+            type = INPUT_KEYBOARD,
+            U = new InputUnion { ki = new KEYBDINPUT { wVk = 0, wScan = ToScan(vk), dwFlags = KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP } }
+        };
+        
+        private static INPUT DownVk(int vk) => new INPUT
+        {
+            type = INPUT_KEYBOARD,
+            U = new InputUnion { ki = new KEYBDINPUT { wVk = (ushort)vk, wScan = 0, dwFlags = 0 } }
+        };
+        
+        private static INPUT UpVk(int vk) => new INPUT
+        {
+            type = INPUT_KEYBOARD,
+            U = new InputUnion { ki = new KEYBDINPUT { wVk = (ushort)vk, wScan = 0, dwFlags = KEYEVENTF_KEYUP } }
+        };
+
+        private void SendCtrlZ()
+        {
+            var inputs = new[] { DownScan(VK_CONTROL), DownScan(VK_Z), UpScan(VK_Z), UpScan(VK_CONTROL) };
+            var sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
+            if (sent != inputs.Length)
+                _logger?.LogEvent($"[H] SendCtrlZ: SendInput sent {sent}/{inputs.Length}", "ClipboardWatcher", LogLevel.Warning);
+        }
+        
+        /// <summary>
+        /// Sends Ctrl+Z on UI thread for reliable input injection
+        /// </summary>
+        private async Task SendCtrlZOnUiAsync()
+        {
+            if (System.Windows.Application.Current != null)
+            {
+                await System.Windows.Application.Current.Dispatcher.InvokeAsync(() =>
+                {
+
+                    // Try VK path
+                    var vkInputs = new[] { DownVk(VK_CONTROL), DownVk(VK_Z), UpVk(VK_Z), UpVk(VK_CONTROL) };
+                    var sentVk = SendInput((uint)vkInputs.Length, vkInputs, Marshal.SizeOf<INPUT>());
+                    if (sentVk != vkInputs.Length)
+                    {
+                        var err = Marshal.GetLastWin32Error();
+                        _logger?.LogEvent($"[H] Undo (VK) SendInput sent {sentVk}/{vkInputs.Length} lastError={err}", "ClipboardWatcher", LogLevel.Warning);
+                    }
+                    else
+                    {
+                        _logger?.LogEvent($"[H] Undo (VK) SendInput sent {sentVk}/{vkInputs.Length}", "ClipboardWatcher", LogLevel.Info);
+                    }
+
+                    // Try SCANCODE path as well (gives you two data points)
+                    var scInputs = new[] { DownScan(VK_CONTROL), DownScan(VK_Z), UpScan(VK_Z), UpScan(VK_CONTROL) };
+                    var sentSc = SendInput((uint)scInputs.Length, scInputs, Marshal.SizeOf<INPUT>());
+                    if (sentSc != scInputs.Length)
+                    {
+                        var err = Marshal.GetLastWin32Error();
+                        _logger?.LogEvent($"[H] Undo (SCAN) SendInput sent {sentSc}/{scInputs.Length} lastError={err}", "ClipboardWatcher", LogLevel.Warning);
+                    }
+                    else
+                    {
+                        _logger?.LogEvent($"[H] Undo (SCAN) SendInput sent {sentSc}/{scInputs.Length}", "ClipboardWatcher", LogLevel.Info);
+                    }
+                });
+            }
+            else
+            {
+                // Non-WPF fallback
+
+                var vkInputs = new[] { DownVk(VK_CONTROL), DownVk(VK_Z), UpVk(VK_Z), UpVk(VK_CONTROL) };
+                var sentVk = SendInput((uint)vkInputs.Length, vkInputs, Marshal.SizeOf<INPUT>());
+                if (sentVk != vkInputs.Length)
+                {
+                    var err = Marshal.GetLastWin32Error();
+                    _logger?.LogEvent($"[H] Undo (VK/NON-WPF) {sentVk}/{vkInputs.Length} lastError={err}", "ClipboardWatcher", LogLevel.Warning);
+                }
+                else
+                {
+                    _logger?.LogEvent($"[H] Undo (VK/NON-WPF) {sentVk}/{vkInputs.Length}", "ClipboardWatcher", LogLevel.Info);
+                }
+
+                var scInputs = new[] { DownScan(VK_CONTROL), DownScan(VK_Z), UpScan(VK_Z), UpScan(VK_CONTROL) };
+                var sentSc = SendInput((uint)scInputs.Length, scInputs, Marshal.SizeOf<INPUT>());
+                if (sentSc != scInputs.Length)
+                {
+                    var err = Marshal.GetLastWin32Error();
+                    _logger?.LogEvent($"[H] Undo (SCAN/NON-WPF) {sentSc}/{scInputs.Length} lastError={err}", "ClipboardWatcher", LogLevel.Warning);
+                }
+                else
+                {
+                    _logger?.LogEvent($"[H] Undo (SCAN/NON-WPF) {sentSc}/{scInputs.Length}", "ClipboardWatcher", LogLevel.Info);
+                }
+            }
+        }
+
+        private void TryRefocusTargetWindow(ContextSnapshot d)
+        {
+            try 
+            { 
+                if (d?.Hwnd != IntPtr.Zero) 
+                    SetForegroundWindow(d.Hwnd); 
+            } 
+            catch { }
+        }
+        
+        /// <summary>
+        /// Thread-safe clipboard clear that ensures STA execution
+        /// </summary>
+        private void ClipboardClearStaSafe()
+        {
+            try
+            {
+                if (System.Windows.Application.Current != null)
+                {
+                    System.Windows.Application.Current.Dispatcher.Invoke(() => System.Windows.Forms.Clipboard.Clear());
+                }
+                else
+                {
+                    var t = new Thread(() => System.Windows.Forms.Clipboard.Clear());
+                    t.SetApartmentState(ApartmentState.STA);
+                    t.Start();
+                    t.Join(1000); // 1s max wait
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Failed to clear clipboard: {ex.Message}", "ClipboardWatcher", LogLevel.Warning);
+            }
+        }
+        
+        /// <summary>
+        /// Helper to prepare a WPF dialog on top without activation (does not show the window)
+        /// </summary>
+        private void PrepareWindowTopMostNoActivate(Window w, IntPtr ownerHwnd)
+        {
+            // ❌ REMOVED: Don't set WPF Owner to external process HWND
+            // This is the source of close-time crashes on some systems
+            // if (ownerHwnd != IntPtr.Zero)
+            // {
+            //     try { new System.Windows.Interop.WindowInteropHelper(w).Owner = ownerHwnd; } catch { }
+            // }
+
+            w.Topmost = true;
+            w.ShowActivated = false;
+            w.ShowInTaskbar = false;
+
+            w.SourceInitialized += (s, e) =>
+            {
+                var hwnd = new System.Windows.Interop.WindowInteropHelper(w).Handle;
+                if (hwnd != IntPtr.Zero)
+                {
+                    // Position window as topmost without activation
+                    SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                }
+            };
+        }
+
+        // -------------------- Flagged Paste Handling --------------------
+
+        private void HandlePasteFlagged(ContextSnapshot context, DecisionEvidence evidence)
+        {
+            // Fire-and-forget call to async handler to avoid blocking the HE pipeline
+            _ = Task.Run(() => HandlePasteFlaggedAsync(context, evidence));
+        }
+
+        private async Task HandlePasteFlaggedAsync(ContextSnapshot context, DecisionEvidence evidence)
+        {
+            try
+            {
+                int preUndoDelayMs = PasteCommitDelayMs;           // NEW small delay
+                int graceDelayMs   = GetIntSetting("PasteUndoGraceDelayMs", 150);
+
+                // 1) Refocus with retry
+                await RefocusTargetWindowWithRetryAsync(context, maxRetries: 3, delayMs: 50);
+
+                // 1.5) Wait for paste to fully land
+                await Task.Delay(preUndoDelayMs);
+
+                // 2) Undo on UI thread
+                await SendCtrlZOnUiAsync();
+                _logger?.LogEvent($"[H] Undo sent (Ctrl+Z) for flagged paste: proc={context.ProcessName}, pid={context.Pid}", "ClipboardWatcher");
+
+                // 3) Give the target app time to process Undo
+                await Task.Delay(graceDelayMs);
+                _logger?.LogEvent($"[H] Grace delay completed ({graceDelayMs}ms)", "ClipboardWatcher");
+
+                // 4) Show the auth dialog (synchronous, on UI thread with ShutdownMode protection)
+                ClipboardAuthorizationResult result = ShowAuthorizationDialog(context);
+
+                // 5) Handle decision
+                HandleAuthorizationResult(result);
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"[H] Error handling flagged paste: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+                ClipboardClearStaSafe();
+            }
+        }
+
+        /// <summary>
+        /// Attempts to refocus the target window with retry logic
+        /// </summary>
+        private async Task RefocusTargetWindowWithRetryAsync(ContextSnapshot context, int maxRetries = 3, int delayMs = 50)
+        {
+            if (context?.Hwnd == IntPtr.Zero)
+                return;
+
+            for (int attempt = 1; attempt <= maxRetries; attempt++)
+            {
+                try
+                {
+                    SetForegroundWindow(context.Hwnd);
+                    
+                    // Check if refocus was successful
+                    var currentForeground = GetForegroundWindow();
+                    if (currentForeground == context.Hwnd)
+                    {
+                        _logger?.LogEvent($"[H] Target window refocused successfully (attempt {attempt})", "ClipboardWatcher");
+                        return;
+                    }
+                    
+                    if (attempt < maxRetries)
+                    {
+                        _logger?.LogEvent($"[H] Refocus attempt {attempt} failed, retrying after {delayMs}ms", "ClipboardWatcher", LogLevel.Warning);
+                        await Task.Delay(delayMs);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger?.LogEvent($"[H] Refocus attempt {attempt} exception: {ex.Message}", "ClipboardWatcher", LogLevel.Warning);
+                    if (attempt < maxRetries)
+                        await Task.Delay(delayMs);
+                }
+            }
+            
+            _logger?.LogEvent($"[H] Failed to refocus target window after {maxRetries} attempts", "ClipboardWatcher", LogLevel.Warning);
+        }
+
+        /// <summary>
+        /// Shows the authorization dialog synchronously on the UI thread.
+        /// Falls back to spinning an STA thread if there is no WPF Application.
+        /// </summary>
+        private ClipboardAuthorizationResult ShowAuthorizationDialog(ContextSnapshot context)
+        {
+            try
+            {
+                // Prefer the WPF UI thread if available
+                if (System.Windows.Application.Current != null)
+                {
+                    return System.Windows.Application.Current.Dispatcher.Invoke(() =>
+                    {
+                        return ClipboardAuthorizationDialogHost.Show(
+                            context.ExePath ?? "Unknown Process",
+                            context.Pid,
+                            "Paste Operation",
+                            System.Windows.Application.Current.MainWindow   // same owner strategy as drag detector
+                        );
+                    });
+                }
+
+                // Fallback: create a temporary STA thread to host the dialog
+                ClipboardAuthorizationResult result = ClipboardAuthorizationResult.Deny;
+                var t = new Thread(() =>
+                {
+                    try
+                    {
+                        result = ClipboardAuthorizationDialogHost.Show(
+                            context.ExePath ?? "Unknown Process",
+                            context.Pid,
+                            "Paste Operation",
+                            owner: null
+                        );
+                    }
+                    catch { result = ClipboardAuthorizationResult.Deny; }
+                });
+
+                t.SetApartmentState(ApartmentState.STA);
+                t.Start();
+                t.Join(); // block until the dialog returns
+                return result;
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"[H] Error showing authorization dialog: {ex.Message}", "ClipboardWatcher", LogLevel.Error);
+                return ClipboardAuthorizationResult.Deny;
+            }
+        }
+
+
+        private void HandleAuthorizationResult(ClipboardAuthorizationResult result)
+        {
+            switch (result)
+            {
+                case ClipboardAuthorizationResult.AllowOnce:
+                case ClipboardAuthorizationResult.AllowTemporarily:
+                    // Start global free period; user will paste again manually
+                    BeginFreePeriod();
+                    _logger?.LogEvent("[H] Authorization granted (no replay). User can paste again within free period.", "ClipboardWatcher");
+                    break;
+
+                case ClipboardAuthorizationResult.Deny:
+                default:
+                    // Keep the undo; clear clipboard to avoid leakage
+                    ClipboardClearStaSafe();
+                    _logger?.LogEvent("[H] Authorization denied; clipboard cleared.", "ClipboardWatcher");
+                    break;
+            }
+        }
+
         
 
         /// <summary>
@@ -2086,23 +2521,9 @@ namespace Taktis_Lite_DLP
         }
 
         /// <summary>
-        /// Helper method to show alerts for debugging/testing
-        /// FIX: Always show alerts to enable N and H stage visibility
+        /// REMOVED: ShowAlert method eliminated to keep UI clean. Only authorization dialog remains.
+        /// All debug information now flows through logging only.
         /// </summary>
-        private void ShowAlert(string message)
-        {
-            // Simple alert implementation - in production you might want to use your existing UI system
-            try
-            {
-                // FIX: Always show alerts (removed condition) so N and H alerts are visible
-                // This ensures users can see the NDEFGH pipeline progress
-                System.Windows.MessageBox.Show(message, "ClipboardWatcher Debug", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Information);
-            }
-            catch (Exception ex)
-            {
-                _logger?.LogEvent($"ShowAlert error: {ex.Message}", "ClipboardWatcher", LogLevel.Warning);
-            }
-        }
 
         // -------------------- Additional Methods for Backward Compatibility --------------------
 
@@ -2119,7 +2540,7 @@ namespace Taktis_Lite_DLP
                 }
             }
         }
-
+        
         /// <summary>
         /// Sets the backup manager for filename-based protection (for backward compatibility).
         /// </summary>

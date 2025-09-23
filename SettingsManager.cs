@@ -1470,6 +1470,7 @@ namespace TaktisLiteDLP
         
         // Clipboard authorization settings
         public int TemporaryClipboardAuthorizationDurationMinutes { get; set; } = 5; // Default 5 minutes
+        public int ClipboardFreePeriodSeconds { get; set; } = 15; // Default 15 seconds for global free period
         
         // Password settings
         public string PasswordHash { get; set; } = string.Empty; // Store hashed password
@@ -1515,6 +1516,7 @@ namespace TaktisLiteDLP
                 ShowNotifications = this.ShowNotifications,
                 SilentMode = this.SilentMode,
                 TemporaryClipboardAuthorizationDurationMinutes = this.TemporaryClipboardAuthorizationDurationMinutes,
+                ClipboardFreePeriodSeconds = this.ClipboardFreePeriodSeconds,
                 PasswordHash = this.PasswordHash,
                 PasswordSalt = this.PasswordSalt,
                 IsPasswordSet = this.IsPasswordSet,

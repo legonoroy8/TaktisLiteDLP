@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Threading;
 using System.Windows;
 
 namespace TaktisLiteDLP
@@ -40,6 +41,15 @@ namespace TaktisLiteDLP
         {
             InitializeComponent();
             this.Loaded += ClipboardAuthorizationDialog_Loaded;
+            // Defensive: if closed via [X] or ESC, ensure Result is set to Deny and clear clipboard
+            this.Closing += (_, __) => 
+            { 
+                if ((int)Result == 0) 
+                {
+                    Result = ClipboardAuthorizationResult.Deny;
+                    ClearClipboardSafe();
+                }
+            };
         }
         
         #endregion
@@ -139,6 +149,7 @@ namespace TaktisLiteDLP
                     {
                         // Password verification failed - treat as Deny
                         Result = ClipboardAuthorizationResult.Deny;
+                        ClearClipboardSafe();
                         DialogResult = false;
                         Close();
                         return;
@@ -164,6 +175,7 @@ namespace TaktisLiteDLP
                 {
                     // Password verification failed - treat as Deny
                     Result = ClipboardAuthorizationResult.Deny;
+                    ClearClipboardSafe();
                     DialogResult = false;
                     Close();
                     return;
@@ -181,6 +193,7 @@ namespace TaktisLiteDLP
         private void DenyButton_Click(object sender, RoutedEventArgs e)
         {
             Result = ClipboardAuthorizationResult.Deny;
+            ClearClipboardSafe();
             DialogResult = false;
             Close();
         }
@@ -217,10 +230,106 @@ namespace TaktisLiteDLP
             };
         }
         
-        #endregion
+        /// <summary>
+        /// Thread-safe clipboard clear that ensures STA execution
+        /// </summary>
+        private void ClearClipboardSafe()
+        {
+            try
+            {
+                if (Application.Current != null)
+                {
+                    Application.Current.Dispatcher.Invoke(() => System.Windows.Forms.Clipboard.Clear());
+                }
+                else
+                {
+                    var t = new Thread(() => System.Windows.Forms.Clipboard.Clear());
+                    t.SetApartmentState(ApartmentState.STA);
+                    t.Start();
+                    t.Join(1000); // 1s max wait
+                }
+            }
+            catch (Exception ex)
+            {
+                // Silently handle clipboard clear failures - not critical for security
+                System.Diagnostics.Debug.WriteLine($"Failed to clear clipboard: {ex.Message}");
+            }
+        }
+        
+    #endregion
+}
+
+/// <summary>
+/// Static helper for showing ClipboardAuthorizationDialog on UI thread with proper ShutdownMode handling.
+/// Prevents the "last window closed" shutdown issue when dialogs are shown from background threads.
+/// </summary>
+public static class ClipboardAuthorizationDialogHost
+{
+    /// <summary>
+    /// Shows the clipboard authorization dialog synchronously on the UI thread
+    /// </summary>
+    /// <param name="processPath">Path to the process executable</param>
+    /// <param name="processId">Process ID</param>
+    /// <param name="operationType">Type of clipboard operation</param>
+    /// <param name="owner">Owner window (defaults to Application.Current.MainWindow)</param>
+    /// <returns>ClipboardAuthorizationResult indicating user's choice</returns>
+    public static ClipboardAuthorizationResult Show(string processPath, uint processId, string operationType, Window owner = null)
+    {
+        if (Application.Current == null)
+        {
+            // Non-WPF host fallback (existing path)
+            return ClipboardAuthorizationDialog.ShowClipboardAuthorizationDialog(processPath, processId, operationType, null);
+        }
+
+        return Application.Current.Dispatcher.Invoke(() =>
+        {
+            var prevMode = Application.Current.ShutdownMode;
+            try
+            {
+                // Prevent "last window closed" shutdown while dialog is up
+                Application.Current.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+
+                var dlg = new ClipboardAuthorizationDialog();
+                dlg.SetProcessInfo(processPath ?? "Unknown Process", processId, operationType);
+                
+                // Set owner window
+                if (owner == null) owner = Application.Current.MainWindow;
+                if (owner != null) 
+                {
+                    try
+                    {
+                        dlg.Owner = owner;
+                    }
+                    catch
+                    {
+                        // If owner setting fails, use WindowInteropHelper as fallback
+                        if (owner != null)
+                        {
+                            new System.Windows.Interop.WindowInteropHelper(dlg) 
+                            { 
+                                Owner = new System.Windows.Interop.WindowInteropHelper(owner).Handle 
+                            };
+                        }
+                    }
+                }
+
+                dlg.ShowInTaskbar = false;
+                dlg.Topmost = true;              // Ensure visibility
+                dlg.ShowActivated = true;        // Let it activate since it's modal
+                dlg.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+
+                var _ = dlg.ShowDialog();        // Modal; Result is set by dialog buttons
+                return dlg.Result;
+            }
+            finally
+            {
+                Application.Current.ShutdownMode = prevMode;
+            }
+        });
     }
-    
-    #region Enums
+}
+
+#region Enums
     
     /// <summary>
     /// Represents the user's clipboard authorization decision
