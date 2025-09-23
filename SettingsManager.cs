@@ -1494,6 +1494,9 @@ namespace TaktisLiteDLP
         public bool UsbTransferPrevention { get; set; } = true;
         public bool BluetoothTransferPrevention { get; set; } = true;
         
+        // Debug settings
+        public bool ShowDebugAlerts { get; set; } = true; // Default to true for testing
+        
         /// <summary>
         /// Creates a deep copy of the settings
         /// </summary>
@@ -1526,7 +1529,10 @@ namespace TaktisLiteDLP
                 
                 // Device Transfer Prevention settings
                 UsbTransferPrevention = this.UsbTransferPrevention,
-                BluetoothTransferPrevention = this.BluetoothTransferPrevention
+                BluetoothTransferPrevention = this.BluetoothTransferPrevention,
+                
+                // Debug settings
+                ShowDebugAlerts = this.ShowDebugAlerts
             };
         }
     }

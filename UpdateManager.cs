@@ -25,7 +25,7 @@ namespace TaktisLiteDLP
         private bool _disposed = false;
 
         // Update configuration
-        private const string UPDATE_CHECK_URL = "https://api.github.com/repos/yourusername/taktis-lite-dlp/releases/latest";
+        private const string UPDATE_CHECK_URL = "https://api.github.com/repos/legonoroy8/TaktisLiteDLP/releases/latest";
         private const string UPDATE_CHECK_INTERVAL_HOURS = "24"; // Check once per day
         private const string UPDATE_INSTALLER_NAME = "TaktisLiteDLP-Setup.exe";
         private const string UPDATE_TEMP_FOLDER = "TaktisUpdates";

@@ -44,13 +44,20 @@
   </ItemGroup>
 
   <!-- Post-build step to publish and copy startup stub to output directory -->
-  <Target Name="CopyStartupStub" AfterTargets="Build">
+  <Target Name="CopyStartupStub" AfterTargets="Build;Publish" Condition="'$(Configuration)' == 'Release'">
     <PropertyGroup>
       <StartupStubTargetPath>$(OutputPath)TaktisLiteDLP.StartupStub.exe</StartupStubTargetPath>
+      <PublishOutputPath>$(OutputPath.Replace('\\', '/').Replace('/bin/', '/bin/').Replace('/Release/', '/Release/'))publish/</PublishOutputPath>
     </PropertyGroup>
     
-    <!-- Publish the startup stub project as a self-contained single-file executable -->
-    <Exec Command="dotnet publish $(MSBuildProjectDirectory)\StartupStub\TaktisLiteDLP.StartupStub.csproj --configuration $(Configuration) --output $(OutputPath) --verbosity quiet" Condition="!Exists('$(StartupStubTargetPath)')" />
+    <!-- Publish the startup stub project as a self-contained single-file executable to build output -->
+    <Exec Command="dotnet publish &quot;$(MSBuildProjectDirectory)\StartupStub\TaktisLiteDLP.StartupStub.csproj&quot; --configuration $(Configuration) --runtime $(RuntimeIdentifier) --self-contained true --output &quot;$(OutputPath)&quot; --verbosity minimal" />
+    
+    <!-- Also copy to publish directory if it exists (for publish operations) -->
+    <ItemGroup Condition="Exists('$(StartupStubTargetPath)')">
+      <FilesToCopy Include="$(StartupStubTargetPath)" />
+    </ItemGroup>
+    <Copy SourceFiles="@(FilesToCopy)" DestinationFolder="$(MSBuildProjectDirectory)\bin\$(Configuration)\net6.0-windows\$(RuntimeIdentifier)\publish\" Condition="Exists('$(StartupStubTargetPath)') and Exists('$(MSBuildProjectDirectory)\bin\$(Configuration)\net6.0-windows\$(RuntimeIdentifier)\publish\')" />
     
     <Message Text="Published startup stub to '$(StartupStubTargetPath)'" Condition="Exists('$(StartupStubTargetPath)')" Importance="high" />
   </Target>

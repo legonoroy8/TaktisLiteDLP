@@ -1,0 +1,217 @@
+name: Build and Release TaktisLiteDLP
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (e.g., 1.0.0)'
+        required: true
+        type: string
+      prerelease:
+        description: 'Mark as pre-release'
+        required: false
+        type: boolean
+        default: false
+
+env:
+  DOTNET_VERSION: '6.0.x'
+  PROJECT_FILE: 'TaktisLiteDLP.csproj'
+  CONFIGURATION: 'Release'
+  RUNTIME: 'win-x64'
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    
+    permissions:
+      contents: write  # Required for creating releases
+      
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0  # Full history for git describe
+        
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: ${{ env.DOTNET_VERSION }}
+        
+    - name: Determine version
+      id: version
+      run: |
+        if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+          $version = "${{ github.event.inputs.version }}"
+        } else {
+          $version = "${{ github.ref_name }}"
+          if ($version.StartsWith("v")) {
+            $version = $version.Substring(1)
+          }
+        }
+        echo "VERSION=$version" >> $env:GITHUB_OUTPUT
+        echo "Release version: $version"
+      shell: pwsh
+      
+    - name: Restore dependencies
+      run: dotnet restore ${{ env.PROJECT_FILE }}
+      
+    - name: Build application
+      run: dotnet build ${{ env.PROJECT_FILE }} -c ${{ env.CONFIGURATION }} -r ${{ env.RUNTIME }} --no-restore
+      
+    - name: Run tests
+      run: |
+        # Add test commands here when tests are available
+        echo "No tests configured yet"
+      shell: pwsh
+      
+    - name: Publish application
+      run: |
+        dotnet publish ${{ env.PROJECT_FILE }} \
+          -c ${{ env.CONFIGURATION }} \
+          -r ${{ env.RUNTIME }} \
+          --self-contained true \
+          -p:PublishSingleFile=true \
+          -p:PublishTrimmed=false \
+          --no-build
+      shell: pwsh
+      
+    - name: Create release package
+      id: package
+      run: |
+        $version = "${{ steps.version.outputs.VERSION }}"
+        $publishDir = "bin\${{ env.CONFIGURATION }}\net6.0-windows\${{ env.RUNTIME }}\publish"
+        $releaseDir = "release-package"
+        $releaseZip = "TaktisLiteDLP-v$version-${{ env.RUNTIME }}.zip"
+        
+        # Create release directory
+        New-Item -ItemType Directory -Path $releaseDir -Force
+        
+        # Copy executable
+        Copy-Item "$publishDir\TaktisLiteDLP.exe" "$releaseDir\"
+        
+        # Copy additional files if they exist
+        $additionalFiles = @("README.md", "LICENSE", "CHANGELOG.md")
+        foreach ($file in $additionalFiles) {
+          if (Test-Path $file) {
+            Copy-Item $file $releaseDir
+            Write-Host "Added: $file"
+          }
+        }
+        
+        # Create release notes
+        $releaseNotes = @"
+        # TaktisLiteDLP v$version
+        
+        ## What's New
+        - Auto-update capability via GitHub Releases
+        - Secure credential management with DPAPI encryption
+        - Google Sheets serial key validation system
+        - Enhanced security with encrypted local storage
+        
+        ## Installation
+        1. Download and extract the ZIP file
+        2. Run TaktisLiteDLP.exe as Administrator
+        3. Follow the setup wizard
+        
+        ## System Requirements
+        - Windows 10 or later
+        - .NET 6.0 Runtime (included in self-contained build)
+        - Administrator privileges for DLP monitoring
+        
+        ## Security Notes
+        - All sensitive credentials are encrypted using Windows DPAPI
+        - Serial key validation uses secure HTTPS connections
+        - Auto-updates downloaded from secure GitHub Releases
+        
+        Built on: $(Get-Date -Format "yyyy-MM-dd HH:mm:ss UTC")
+        Commit: ${{ github.sha }}
+        Workflow: ${{ github.run_id }}
+        "@
+        
+        $releaseNotes | Out-File -FilePath "$releaseDir\RELEASE_NOTES.txt" -Encoding UTF8
+        
+        # Create ZIP package
+        Compress-Archive -Path "$releaseDir\*" -DestinationPath $releaseZip -Force
+        
+        # Get file info
+        $zipSize = (Get-Item $releaseZip).Length
+        $zipSizeMB = [math]::Round($zipSize / 1MB, 2)
+        
+        # Generate checksum
+        $hash = Get-FileHash $releaseZip -Algorithm SHA256
+        $checksumFile = "TaktisLiteDLP-v$version-checksums.txt"
+        
+        $checksumContent = @"
+        # TaktisLiteDLP v$version - File Checksums
+        # Generated on: $(Get-Date -Format "yyyy-MM-dd HH:mm:ss UTC")
+        
+        ## SHA256
+        $releaseZip  $($hash.Hash)
+        
+        ## Verification
+        To verify the download integrity, run:
+        certutil -hashfile "$releaseZip" SHA256
+        
+        The output should match: $($hash.Hash)
+        "@
+        
+        $checksumContent | Out-File -FilePath $checksumFile -Encoding UTF8
+        
+        echo "RELEASE_ZIP=$releaseZip" >> $env:GITHUB_OUTPUT
+        echo "CHECKSUM_FILE=$checksumFile" >> $env:GITHUB_OUTPUT
+        echo "RELEASE_SIZE=$zipSizeMB MB" >> $env:GITHUB_OUTPUT
+        echo "Release package: $releaseZip ($zipSizeMB MB)"
+      shell: pwsh
+      
+    - name: Create GitHub Release
+      uses: softprops/action-gh-release@v1
+      with:
+        tag_name: v${{ steps.version.outputs.VERSION }}
+        name: TaktisLiteDLP v${{ steps.version.outputs.VERSION }}
+        body: |
+          # TaktisLiteDLP v${{ steps.version.outputs.VERSION }}
+          
+          ## What's New
+          - Auto-update capability via GitHub Releases
+          - Secure credential management with DPAPI encryption
+          - Google Sheets serial key validation system
+          - Enhanced security with encrypted local storage
+          
+          ## Installation
+          1. Download and extract the ZIP file
+          2. Run TaktisLiteDLP.exe as Administrator
+          3. Follow the setup wizard
+          
+          ## System Requirements
+          - Windows 10 or later
+          - .NET 6.0 Runtime (included in self-contained build)
+          - Administrator privileges for DLP monitoring
+          
+          ## Security Notes
+          - All sensitive credentials are encrypted using Windows DPAPI
+          - Serial key validation uses secure HTTPS connections
+          - Auto-updates downloaded from secure GitHub Releases
+          
+          ---
+          **Package Size:** ${{ steps.package.outputs.RELEASE_SIZE }}  
+          **Built:** ${{ github.sha }}  
+          **Workflow:** [${{ github.run_id }}](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})
+          
+        files: |
+          ${{ steps.package.outputs.RELEASE_ZIP }}
+          ${{ steps.package.outputs.CHECKSUM_FILE }}
+        prerelease: ${{ github.event.inputs.prerelease || false }}
+        draft: false
+        token: ${{ secrets.GITHUB_TOKEN }}
+        
+    - name: Upload build artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        name: TaktisLiteDLP-v${{ steps.version.outputs.VERSION }}
+        path: |
+          ${{ steps.package.outputs.RELEASE_ZIP }}
+          ${{ steps.package.outputs.CHECKSUM_FILE }}
+        retention-days: 90

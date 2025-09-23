@@ -179,7 +179,28 @@ namespace TaktisLiteDLP
         {
             try
             {
-                var setupWindow = new SetupWindow();
+                // Add detailed logging
+                System.Diagnostics.Debug.WriteLine("ShowSetupUI: Creating SetupWindow...");
+                
+                SetupWindow? setupWindow = null;
+                try
+                {
+                    setupWindow = new SetupWindow();
+                }
+                catch (Exception ctorEx)
+                {
+                    // Show detailed error for constructor failure
+                    MessageBox.Show(
+                        $"Failed to create SetupWindow:\n\n{ctorEx.GetType().Name}: {ctorEx.Message}\n\n" +
+                        $"Stack Trace:\n{ctorEx.StackTrace}\n\n" +
+                        $"Inner Exception: {ctorEx.InnerException?.Message ?? "None"}",
+                        "Setup Window Creation Error",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Error);
+                    throw;
+                }
+                
+                System.Diagnostics.Debug.WriteLine("ShowSetupUI: SetupWindow created, showing dialog...");
                 var result = setupWindow.ShowDialog();
                 
                 if (result == true)
@@ -205,10 +226,15 @@ namespace TaktisLiteDLP
             }
             catch (Exception ex)
             {
+                // Show more detailed error information
+                string innerException = ex.InnerException != null 
+                    ? $"\n\nInner Exception: {ex.InnerException.GetType().Name}: {ex.InnerException.Message}" 
+                    : "";
+                
                 MessageBox.Show(
-                    $"An error occurred during setup: {ex.Message}\n\n" +
-                    "Please contact support for assistance.",
-                    "Setup Error",
+                    $"An error occurred during setup:\n\n{ex.GetType().Name}: {ex.Message}{innerException}\n\n" +
+                    $"Stack Trace:\n{ex.StackTrace}",
+                    "Setup Error - Detailed Information",
                     MessageBoxButton.OK,
                     MessageBoxImage.Error);
                     

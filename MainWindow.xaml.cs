@@ -1011,6 +1011,35 @@ namespace TaktisLiteDLP
         }
         
         /// <summary>
+        /// Handles the update source hyperlink click event
+        /// </summary>
+        private void UpdateSource_Click(object sender, System.Windows.Navigation.RequestNavigateEventArgs e)
+        {
+            try
+            {
+                // Open the GitHub releases page in the default browser
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = e.Uri.AbsoluteUri,
+                    UseShellExecute = true
+                });
+                
+                _logger?.LogEvent($"User accessed update transparency link: {e.Uri}", "MainWindow");
+                e.Handled = true;
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error opening update source link: {ex.Message}", "MainWindow", LogLevel.Error);
+                
+                MessageBox.Show(
+                    "Unable to open the update source link. Please visit GitHub manually: https://github.com/legonoroy8/TaktisLiteDLP/releases",
+                    "Link Error",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+            }
+        }
+        
+        /// <summary>
         /// Performs complete cleanup including registry restoration and monitoring shutdown
         /// Extracted from Window_Closing for reuse in ResetSetup_Click and App.xaml.cs OnExit
         /// </summary>

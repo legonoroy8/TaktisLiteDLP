@@ -27,6 +27,7 @@ namespace TaktisLiteDLP
         // Settings integration
         private SettingsManager _settingsManager;
         private Logger? _logger;
+        private bool _isLoadingSettings = false; // Flag to prevent startup task creation during initial load
         
         // Startup task management
         private const string StartupTaskName = "TaktisLiteDLP_AutoStart";
@@ -44,6 +45,8 @@ namespace TaktisLiteDLP
             // Initialize settings management integration
             _settingsManager = SettingsManager.Instance;
             _logger = logger;
+            _logger?.LogEvent($"[DEBUG] SettingsWindow constructor - setting flags", "SettingsWindow");
+            
             
             // Initialize settings with default values
             LoadSettings();
@@ -301,8 +304,13 @@ namespace TaktisLiteDLP
         /// </summary>
         private void LoadSettings()
         {
+            _logger?.LogEvent($"[DEBUG] LoadSettings starting", "SettingsWindow");
             try
             {
+                _isLoadingSettings = true; // Prevent startup task creation during load
+                
+                // No need to unsubscribe since we're not doing startup task operations during initialization
+                
                 // Load current settings from SettingsManager
                 var currentSettings = _settingsManager.CurrentSettings;
                 
@@ -314,8 +322,9 @@ namespace TaktisLiteDLP
                 
                 // Notification settings removed - using system tray notifications instead
                 
-                // General settings
-                if (LaunchAtStartupCheckBox != null) LaunchAtStartupCheckBox.IsChecked = IsLaunchAtStartupEnabled();
+                // General settings - Use setting value instead of checking task existence during load
+                // This prevents automatic task creation on first run
+                if (LaunchAtStartupCheckBox != null) LaunchAtStartupCheckBox.IsChecked = currentSettings.LaunchAtStartup;
                 if (RequirePasswordSettingsCheckBox != null) RequirePasswordSettingsCheckBox.IsChecked = currentSettings.RequirePasswordForSettings;
                 
                 // Device Transfer Prevention settings
@@ -343,9 +352,16 @@ namespace TaktisLiteDLP
                 
                 // Update status indicator based on master switch
                 UpdateStatusIndicator(_masterSwitchEnabled);
+                
+                // Event handlers are subscribed in SubscribeToChangeEvents
+                
+                _isLoadingSettings = false; // Re-enable startup task creation
             }
             catch (Exception ex)
             {
+                _isLoadingSettings = false; // Ensure flag is cleared even on error
+                
+                // Event handlers are subscribed in SubscribeToChangeEvents
                 MessageBox.Show($"Error loading settings: {ex.Message}",
                               "Settings Error",
                               MessageBoxButton.OK,
@@ -367,6 +383,7 @@ namespace TaktisLiteDLP
         /// </summary>
         private async void ApplySettings()
         {
+            _logger?.LogEvent($"[DEBUG] ApplySettings called", "SettingsWindow");
             try
             {
                 // Check if password verification is required for settings changes
@@ -424,6 +441,36 @@ namespace TaktisLiteDLP
                     FileHandlersMonitoringList = _settingsManager.CurrentSettings.FileHandlersMonitoringList,
                     ClipboardVaultProcessesBlacklist = _settingsManager.CurrentSettings.ClipboardVaultProcessesBlacklist
                 };
+                
+                // Apply startup task changes (only when explicitly saving settings)
+                try
+                {
+                    bool enableStartup = LaunchAtStartupCheckBox?.IsChecked ?? false;
+                    bool currentStartupState = IsStartupTaskEnabled();
+                    
+                    if (enableStartup != currentStartupState)
+                    {
+                        _logger?.LogEvent($"[DEBUG] Applying startup task change: enable={enableStartup}", "SettingsWindow");
+                        
+                        if (enableStartup)
+                        {
+                            EnableLaunchAtStartup();
+                        }
+                        else
+                        {
+                            DisableLaunchAtStartup();
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show($"Error managing startup task: {ex.Message}\n\n" +
+                                  "Other settings have been saved successfully.",
+                                  "Startup Task Error",
+                                  MessageBoxButton.OK,
+                                  MessageBoxImage.Warning);
+                    _logger?.LogEvent($"Failed to manage startup task: {ex.Message}", "SettingsWindow", LogLevel.Error);
+                }
                 
                 // Update settings via SettingsManager
                 _settingsManager.UpdateSettings(settings);
@@ -988,6 +1035,7 @@ namespace TaktisLiteDLP
         /// </summary>
         private void SubscribeToChangeEvents()
         {
+            _isLoadingSettings = true; // Prevent startup task creation during event subscription
             // Subscribe to general settings checkboxes for change tracking
             var generalCheckBoxes = new[]
             {
@@ -1038,6 +1086,9 @@ namespace TaktisLiteDLP
             {
                 LogPeriodComboBox.SelectionChanged += (s, e) => { _hasUnsavedChanges = true; UpdateApplyButtonState(); };
             }
+            
+            _isLoadingSettings = false; // Re-enable startup task creation after event subscription
+            
         }
 
         #endregion
@@ -1406,6 +1457,7 @@ namespace TaktisLiteDLP
         /// <returns>True if task created successfully</returns>
         private bool CreateOrUpdateElevatedStartupTask(string exePath, string arguments = "")
         {
+            _logger?.LogEvent($"[DEBUG] CreateOrUpdateElevatedStartupTask called with exePath: {exePath}", "SettingsWindow");
             try
             {
                 string workDir = Path.GetDirectoryName(exePath) ?? AppContext.BaseDirectory;
@@ -1700,6 +1752,23 @@ namespace TaktisLiteDLP
             }
         }
         
+        /// <summary>
+        /// Check if the startup task is currently enabled
+        /// </summary>
+        /// <returns>True if startup task exists and is enabled</returns>
+        private bool IsStartupTaskEnabled()
+        {
+            try
+            {
+                return IsElevatedStartupTaskEnabled();
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error checking startup task state: {ex.Message}", "SettingsWindow", LogLevel.Warning);
+                return false;
+            }
+        }
+        
         #endregion
         
         #region Launch at Startup Management
@@ -1711,24 +1780,20 @@ namespace TaktisLiteDLP
         {
             try
             {
-                var checkBox = sender as CheckBox;
-                if (checkBox != null)
+                _logger?.LogEvent($"[DEBUG] LaunchAtStartupCheckBox_Changed called. _isLoadingSettings={_isLoadingSettings}", "SettingsWindow");
+                
+                // Skip during settings loading
+                if (_isLoadingSettings) 
                 {
-                    bool enableStartup = checkBox.IsChecked ?? false;
-                    
-                    // Update the Windows registry for startup behavior
-                    if (enableStartup)
-                    {
-                        EnableLaunchAtStartup();
-                    }
-                    else
-                    {
-                        DisableLaunchAtStartup();
-                    }
-                    
-                    _hasUnsavedChanges = true;
-                    UpdateApplyButtonState();
+                    _logger?.LogEvent($"[DEBUG] Skipping during settings load", "SettingsWindow");
+                    return;
                 }
+                
+                // Only mark as changed - actual startup task management will happen during Apply Settings
+                _hasUnsavedChanges = true;
+                UpdateApplyButtonState();
+                
+                _logger?.LogEvent($"[DEBUG] Launch at startup checkbox changed - will apply on settings save", "SettingsWindow");
             }
             catch (Exception ex)
             {
@@ -1743,6 +1808,7 @@ namespace TaktisLiteDLP
         /// </summary>
         private void EnableLaunchAtStartup()
         {
+            _logger?.LogEvent($"[DEBUG] EnableLaunchAtStartup called", "SettingsWindow");
             try
             {
                 string exePath = GetExecutablePath();

@@ -27,14 +27,42 @@ namespace TaktisLiteDLP
 
         public SetupWindow()
         {
-            InitializeComponent();
-            UpdatePageIndicator();
-            
-            // Initialize validation services
-            InitializeValidationServices();
-            
-            // Ensure proper initial button states
-            UpdateCarousel();
+            try
+            {
+                InitializeComponent();
+                
+                // Delay UI updates until after constructor completes to avoid null reference
+                Loaded += (s, e) => 
+                {
+                    try
+                    {
+                        UpdatePageIndicator();
+                        UpdateCarousel();
+                    }
+                    catch (Exception ex)
+                    {
+                        MessageBox.Show($"Error in Loaded event: {ex.Message}\n\nStack Trace:\n{ex.StackTrace}", 
+                                      "Setup Window Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                    }
+                };
+                
+                // Initialize validation services with better error handling
+                try
+                {
+                    InitializeValidationServices();
+                }
+                catch (Exception ex)
+                {
+                    // Log but don't throw - validation services are optional
+                    System.Diagnostics.Debug.WriteLine($"Failed to initialize validation services: {ex.Message}");
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Error in SetupWindow constructor: {ex.Message}\n\nStack Trace:\n{ex.StackTrace}", 
+                              "Setup Window Constructor Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                throw;
+            }
         }
         
         /// <summary>
@@ -85,47 +113,51 @@ namespace TaktisLiteDLP
         /// <summary>
         /// Initializes the validation services for serial key validation
         /// </summary>
-        private async void InitializeValidationServices()
+        private void InitializeValidationServices()
         {
-            try
+            // Run initialization on a background thread to avoid blocking constructor
+            Task.Run(async () =>
             {
-                // Initialize logger
-                _logger = new Logger();
-                
-                // Set up secure credentials first
-                await SetupSecureCredentialsAsync();
-                
-                // Create repository configuration
-                var repoConfig = new GoogleSheetsSerialKeyRepository.GoogleSheetsConfig
+                try
                 {
-                    SpreadsheetId = "1AeDlJP71OgJg3vfXMNWuWkGFHAuvRPDncPimSkXJEw0", // Your Google Sheets ID
-                    SheetName = "Sheet1",
-                    ApplicationName = "TaktisLiteDLP",
-                    MaxRetryAttempts = 3
-                };
-                
-                // Initialize repository
-                _repository = new GoogleSheetsSerialKeyRepository(repoConfig);
-                
-                // Create validator configuration
-                var validatorConfig = new SerialKeyValidator.SerialKeyValidatorConfig
+                    // Initialize logger
+                    _logger = new Logger();
+                    
+                    // Set up secure credentials first
+                    await SetupSecureCredentialsAsync();
+                    
+                    // Create repository configuration
+                    var repoConfig = new GoogleSheetsSerialKeyRepository.GoogleSheetsConfig
+                    {
+                        SpreadsheetId = "1AeDlJP71OgJg3vfXMNWuWkGFHAuvRPDncPimSkXJEw0", // Your Google Sheets ID
+                        SheetName = "Sheet1",
+                        ApplicationName = "TaktisLiteDLP",
+                        MaxRetryAttempts = 3
+                    };
+                    
+                    // Initialize repository
+                    _repository = new GoogleSheetsSerialKeyRepository(repoConfig);
+                    
+                    // Create validator configuration
+                    var validatorConfig = new SerialKeyValidator.SerialKeyValidatorConfig
+                    {
+                        EnableLegacyKeySupport = true,
+                        MarkKeysAsUsed = true,
+                        MachineId = MachineIdentifier.GetMachineId(),
+                        StrictFormatValidation = true
+                    };
+                    
+                    // Initialize validator
+                    _validator = new SerialKeyValidator(_repository, validatorConfig, _logger);
+                    
+                    _logger.LogEvent("Validation services initialized successfully", "SetupWindow");
+                }
+                catch (Exception ex)
                 {
-                    EnableLegacyKeySupport = true,
-                    MarkKeysAsUsed = true,
-                    MachineId = MachineIdentifier.GetMachineId(),
-                    StrictFormatValidation = true
-                };
-                
-                // Initialize validator
-                _validator = new SerialKeyValidator(_repository, validatorConfig, _logger);
-                
-                _logger.LogEvent("Validation services initialized successfully", "SetupWindow");
-            }
-            catch (Exception ex)
-            {
-                _logger?.LogEvent($"Failed to initialize validation services: {ex.Message}", "SetupWindow", LogLevel.Error);
-                // Continue without validation services - will fall back to legacy validation
-            }
+                    _logger?.LogEvent($"Failed to initialize validation services: {ex.Message}", "SetupWindow", LogLevel.Error);
+                    // Continue without validation services - will fall back to legacy validation
+                }
+            });
         }
 
         #region Window Chrome Methods
@@ -183,14 +215,14 @@ namespace TaktisLiteDLP
 
         private void UpdateCarousel()
         {
-            // Hide all pages
-            Page1.Visibility = Visibility.Collapsed;
-            Page2.Visibility = Visibility.Collapsed;
-            Page3.Visibility = Visibility.Collapsed;
-            Page4.Visibility = Visibility.Collapsed;
-            Page5.Visibility = Visibility.Collapsed;
-            Page6.Visibility = Visibility.Collapsed;
-            Page7.Visibility = Visibility.Collapsed;
+            // Hide all pages with null checks
+            if (Page1 != null) Page1.Visibility = Visibility.Collapsed;
+            if (Page2 != null) Page2.Visibility = Visibility.Collapsed;
+            if (Page3 != null) Page3.Visibility = Visibility.Collapsed;
+            if (Page4 != null) Page4.Visibility = Visibility.Collapsed;
+            if (Page5 != null) Page5.Visibility = Visibility.Collapsed;
+            if (Page6 != null) Page6.Visibility = Visibility.Collapsed;
+            if (Page7 != null) Page7.Visibility = Visibility.Collapsed;
 
             // Show the current page
             switch (_currentPage)
@@ -204,35 +236,38 @@ namespace TaktisLiteDLP
                 case 7: Page7.Visibility = Visibility.Visible; break;
             }
 
-            // Update button states
-            BackButton.IsEnabled = _currentPage > 1;
-            NextButton.Content = _currentPage == TotalPages ? "Finish" : "Next →";
+            // Update button states with null checks
+            if (BackButton != null) BackButton.IsEnabled = _currentPage > 1;
+            if (NextButton != null) NextButton.Content = _currentPage == TotalPages ? "Finish" : "Next →";
 
             // Logic for page-specific button states
             if (_currentPage == 5)
             {
                 // Page 5: Disable Next button until serial code is verified
-                NextButton.IsEnabled = false;
+                if (NextButton != null) NextButton.IsEnabled = false;
                 
                 // Reset the serial code validation state when entering page 5
-                SerialCodeErrorMessage.Visibility = Visibility.Collapsed;
-                SerialCodeSuccessMessage.Visibility = Visibility.Collapsed;
+                if (SerialCodeErrorMessage != null) SerialCodeErrorMessage.Visibility = Visibility.Collapsed;
+                if (SerialCodeSuccessMessage != null) SerialCodeSuccessMessage.Visibility = Visibility.Collapsed;
             }
             else if (_currentPage == 6)
             {
                 // Page 6: Disable Next button until password is created  
-                NextButton.IsEnabled = false;
+                if (NextButton != null) NextButton.IsEnabled = false;
             }
             else if (_currentPage == TotalPages) // Page 7
             {
                 // Page 7: Final page - Close button
-                NextButton.Content = "Close Setup";
-                NextButton.IsEnabled = true;
+                if (NextButton != null)
+                {
+                    NextButton.Content = "Close Setup";
+                    NextButton.IsEnabled = true;
+                }
             }
             else
             {
                 // Pages 1-4: Enable Next button
-                NextButton.IsEnabled = true;
+                if (NextButton != null) NextButton.IsEnabled = true;
             }
 
             UpdatePageIndicator();
@@ -240,10 +275,14 @@ namespace TaktisLiteDLP
 
         private void UpdatePageIndicator()
         {
-            var indicators = new List<Border> { PageIndicator1, PageIndicator2, PageIndicator3, PageIndicator4, PageIndicator5, PageIndicator6, PageIndicator7 };
+            // Add null checks to prevent NullReferenceException during initialization
+            var indicators = new List<Border?> { PageIndicator1, PageIndicator2, PageIndicator3, PageIndicator4, PageIndicator5, PageIndicator6, PageIndicator7 };
             for (int i = 0; i < indicators.Count; i++)
             {
-                indicators[i].Background = i + 1 == _currentPage ? new SolidColorBrush(Color.FromRgb(74, 158, 158)) : new SolidColorBrush(Color.FromRgb(204, 204, 204));
+                if (indicators[i] != null)
+                {
+                    indicators[i]!.Background = i + 1 == _currentPage ? new SolidColorBrush(Color.FromRgb(74, 158, 158)) : new SolidColorBrush(Color.FromRgb(204, 204, 204));
+                }
             }
         }
 
@@ -255,6 +294,9 @@ namespace TaktisLiteDLP
         {
             var textBox = sender as System.Windows.Controls.TextBox;
             if (textBox == null) return;
+            
+            // Skip processing during initialization when window is not loaded yet
+            if (!IsLoaded) return;
 
             // Get current cursor position
             int cursorPosition = textBox.SelectionStart;
@@ -500,10 +542,11 @@ namespace TaktisLiteDLP
         /// </summary>
         private void HideAllValidationMessages()
         {
-            ValidationProgressPanel.Visibility = Visibility.Collapsed;
-            SerialCodeErrorMessage.Visibility = Visibility.Collapsed;
-            SerialCodeSuccessMessage.Visibility = Visibility.Collapsed;
-            NetworkErrorPanel.Visibility = Visibility.Collapsed;
+            // Add null checks to prevent errors during initialization
+            if (ValidationProgressPanel != null) ValidationProgressPanel.Visibility = Visibility.Collapsed;
+            if (SerialCodeErrorMessage != null) SerialCodeErrorMessage.Visibility = Visibility.Collapsed;
+            if (SerialCodeSuccessMessage != null) SerialCodeSuccessMessage.Visibility = Visibility.Collapsed;
+            if (NetworkErrorPanel != null) NetworkErrorPanel.Visibility = Visibility.Collapsed;
         }
         
         /// <summary>
