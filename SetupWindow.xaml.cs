@@ -24,6 +24,8 @@ namespace TaktisLiteDLP
         // Track validation state
         private bool _isValidating = false;
         private string _lastValidatedKey = string.Empty;
+        private bool _isInitializingServices = false;
+        private TaskCompletionSource<bool>? _initializationComplete;
 
         public SetupWindow()
         {
@@ -80,28 +82,28 @@ namespace TaktisLiteDLP
                     return;
                 }
                 
-                // Read the credentials JSON file and store it securely
-                var credentialsPath = System.IO.Path.Combine(System.AppDomain.CurrentDomain.BaseDirectory, "service-credentials.json");
-                if (System.IO.File.Exists(credentialsPath))
+                // Load credentials from embedded resource and store securely
+                try
                 {
-                    var credentialsJson = await System.IO.File.ReadAllTextAsync(credentialsPath);
-                    SecureCredentialManager.StoreCredentials(credentialsJson);
-                    _logger?.LogEvent("Credentials stored securely", "SetupWindow");
+                    var assembly = System.Reflection.Assembly.GetExecutingAssembly();
+                    var resourceName = "TaktisLiteDLP.service-credentials.json";
                     
-                    // Delete the plain text file for security
-                    try
+                    using var stream = assembly.GetManifestResourceStream(resourceName);
+                    if (stream != null)
                     {
-                        System.IO.File.Delete(credentialsPath);
-                        _logger?.LogEvent("Plain text credentials file deleted for security", "SetupWindow");
+                        using var reader = new System.IO.StreamReader(stream);
+                        var credentialsJson = await reader.ReadToEndAsync();
+                        SecureCredentialManager.StoreCredentials(credentialsJson);
+                        _logger?.LogEvent("Credentials loaded from embedded resource and stored securely", "SetupWindow");
                     }
-                    catch
+                    else
                     {
-                        _logger?.LogEvent("Warning: Could not delete plain text credentials file", "SetupWindow", LogLevel.Warning);
+                        _logger?.LogEvent("Embedded credentials resource not found - Google Sheets integration will not be available", "SetupWindow", LogLevel.Warning);
                     }
                 }
-                else
+                catch (Exception ex)
                 {
-                    _logger?.LogEvent("No credentials file found - Google Sheets integration will not be available", "SetupWindow", LogLevel.Warning);
+                    _logger?.LogEvent($"Failed to load credentials from embedded resource: {ex.Message}", "SetupWindow", LogLevel.Error);
                 }
             }
             catch (Exception ex)
@@ -115,6 +117,9 @@ namespace TaktisLiteDLP
         /// </summary>
         private void InitializeValidationServices()
         {
+            _isInitializingServices = true;
+            _initializationComplete = new TaskCompletionSource<bool>();
+            
             // Run initialization on a background thread to avoid blocking constructor
             Task.Run(async () =>
             {
@@ -151,11 +156,16 @@ namespace TaktisLiteDLP
                     _validator = new SerialKeyValidator(_repository, validatorConfig, _logger);
                     
                     _logger.LogEvent("Validation services initialized successfully", "SetupWindow");
+                    
+                    _isInitializingServices = false;
+                    _initializationComplete.SetResult(true);
                 }
                 catch (Exception ex)
                 {
                     _logger?.LogEvent($"Failed to initialize validation services: {ex.Message}", "SetupWindow", LogLevel.Error);
                     // Continue without validation services - will fall back to legacy validation
+                    _isInitializingServices = false;
+                    _initializationComplete.SetResult(false);
                 }
             });
         }
@@ -350,7 +360,7 @@ namespace TaktisLiteDLP
         {
             await ValidateSerialCodeAsync();
         }
-        
+
         /// <summary>
         /// Validates the serial code using the new validation service
         /// </summary>
@@ -361,7 +371,9 @@ namespace TaktisLiteDLP
             try
             {
                 _isValidating = true;
-                string userInput = SerialCodeTextBox.Text;
+                // Extract clean text the same way the TextChanged handler does
+                string rawUserInput = SerialCodeTextBox.Text;
+                string userInput = System.Text.RegularExpressions.Regex.Replace(rawUserInput.ToUpper(), "[^A-Z0-9]", "");
                 _lastValidatedKey = userInput;
                 
                 // Show loading state
@@ -369,6 +381,15 @@ namespace TaktisLiteDLP
                 VerifySerialCodeButton.IsEnabled = false;
                 
                 ValidationResult result;
+                
+                // Wait for services to initialize if they're still initializing
+                if (_isInitializingServices && _initializationComplete != null)
+                {
+                    ShowValidationProgress("Initializing validation services...");
+                    await _initializationComplete.Task;
+                }
+                
+                _logger?.LogEvent($"Starting validation process. Validator available: {_validator != null}, Repository type: {_repository?.GetType().Name ?? "null"}", "SetupWindow");
                 
                 // Try new validation service first, fall back to legacy if needed
                 if (_validator != null)
@@ -416,6 +437,7 @@ namespace TaktisLiteDLP
             return await Task.Run(() =>
             {
                 var settingsManager = SettingsManager.Instance;
+                // userInput should already be clean (no dashes), but ensure consistency
                 bool isValid = settingsManager.ValidateSerialCode(userInput);
                 
                 if (isValid)

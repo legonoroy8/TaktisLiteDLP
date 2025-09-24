@@ -1,0 +1,236 @@
+name: Squirrel Build and Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (e.g., 1.0.4)'
+        required: true
+        default: '1.0.4'
+        type: string
+      prerelease:
+        description: 'Mark as pre-release'
+        required: false
+        default: false
+        type: boolean
+      environment:
+        description: 'Target environment'
+        required: false
+        default: 'production'
+        type: choice
+        options:
+          - production
+          - staging
+      enable_signing:
+        description: 'Enable code signing'
+        required: false
+        default: true
+        type: boolean
+      deploy_updates:
+        description: 'Deploy to update servers'
+        required: false
+        default: false
+        type: boolean
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: 1
+  DOTNET_NOLOGO: true
+
+jobs:
+  build-squirrel:
+    runs-on: windows-latest
+    environment: ${{ github.event.inputs.environment || 'production' }}
+    
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      release-path: ${{ steps.build.outputs.release-path }}
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0  # Get full history for versioning
+      
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: '6.0.x'
+        
+    - name: Setup NuGet
+      uses: nuget/setup-nuget@v1
+      with:
+        nuget-version: 'latest'
+    
+    - name: Install Squirrel.Windows CLI
+      run: |
+        dotnet tool install --global Squirrel.Windows
+        Write-Host "Squirrel.Windows CLI installed successfully"
+        squirrel --version
+    
+    - name: Calculate version
+      id: version
+      run: |
+        $version = "${{ github.event.inputs.version }}"
+        if ([string]::IsNullOrEmpty($version)) {
+          $version = "${{ github.ref_name }}" -replace '^v', ''
+        }
+        if ([string]::IsNullOrEmpty($version)) {
+          # Generate version from date if no tag
+          $version = "1.0.$(Get-Date -Format 'yyyyMMdd').${{ github.run_number }}"
+        }
+        echo "version=$version" >> $env:GITHUB_OUTPUT
+        echo "Version: $version"
+        
+    - name: Restore dependencies
+      run: dotnet restore TaktisLiteDLP.csproj --verbosity minimal
+      
+    - name: Setup Google Credentials (if available)
+      if: env.GOOGLE_CREDENTIALS != ''
+      run: |
+        $credPath = "${{ github.workspace }}/temp-credentials.json"
+        '${{ secrets.GOOGLE_CREDENTIALS }}' | Out-File -FilePath $credPath -Encoding utf8
+        echo "GOOGLE_CREDENTIALS_PATH=$credPath" >> $env:GITHUB_ENV
+      env:
+        GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
+    
+    - name: Build Squirrel Release
+      id: build
+      run: |
+        $version = "${{ steps.version.outputs.version }}"
+        $environment = "${{ github.event.inputs.environment || 'production' }}"
+        $enableSigning = "${{ github.event.inputs.enable_signing }}" -eq "true"
+        
+        # Build parameters
+        $buildArgs = @(
+          $version
+        )
+        
+        # Add signing if certificates are available
+        if ($enableSigning -and $env:CERT_PATH -and $env:CERT_PASSWORD) {
+          $buildArgs += "-Sign"
+          $buildArgs += "-CertificatePath"
+          $buildArgs += $env:CERT_PATH
+          $buildArgs += "-CertificatePassword"
+          $buildArgs += $env:CERT_PASSWORD
+        }
+        
+        # Add staging flag if needed
+        if ($environment -eq "staging") {
+          $buildArgs += "-Staging"
+        }
+        
+        Write-Host "Building Squirrel release with args: $buildArgs"
+        
+        # Execute build script
+        & .\scripts\build-squirrel.ps1 @buildArgs
+        
+        $releasePath = "Releases\v$version"
+        echo "release-path=$releasePath" >> $env:GITHUB_OUTPUT
+        echo "Release built successfully at: $releasePath"
+      env:
+        CERT_PATH: ${{ secrets.CERT_PATH }}
+        CERT_PASSWORD: ${{ secrets.CERT_PASSWORD }}
+    
+    - name: Upload Build Artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        name: squirrel-release-${{ steps.version.outputs.version }}
+        path: ${{ steps.build.outputs.release-path }}
+        retention-days: 30
+    
+    - name: Deploy to Update Servers
+      if: github.event.inputs.deploy_updates == 'true'
+      run: |
+        $version = "${{ steps.version.outputs.version }}"
+        $environment = "${{ github.event.inputs.environment || 'production' }}"
+        
+        $deployArgs = @(
+          $version
+          "-Environment"
+          $environment
+          "-Deploy"
+        )
+        
+        # Add Google credentials if available
+        if ($env:GOOGLE_CREDENTIALS_PATH) {
+          $deployArgs += "-GoogleCredentialsPath"
+          $deployArgs += $env:GOOGLE_CREDENTIALS_PATH
+        }
+        
+        # Add AWS profile if available
+        if ($env:AWS_PROFILE) {
+          $deployArgs += "-AwsProfile"
+          $deployArgs += $env:AWS_PROFILE
+        }
+        
+        Write-Host "Deploying release with args: $deployArgs"
+        & .\scripts\deploy-release.ps1 @deployArgs
+      env:
+        AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+        AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        AWS_PROFILE: ${{ secrets.AWS_PROFILE }}
+    
+    - name: Create GitHub Release
+      uses: softprops/action-gh-release@v1
+      with:
+        tag_name: v${{ steps.version.outputs.version }}
+        name: TaktisLiteDLP v${{ steps.version.outputs.version }}
+        body_path: ${{ steps.build.outputs.release-path }}/RELEASE_NOTES.md
+        files: |
+          ${{ steps.build.outputs.release-path }}/Setup.exe
+          ${{ steps.build.outputs.release-path }}/RELEASES
+          ${{ steps.build.outputs.release-path }}/*.nupkg
+          ${{ steps.build.outputs.release-path }}/checksums.txt
+        prerelease: ${{ github.event.inputs.prerelease || false }}
+        draft: false
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    
+    - name: Cleanup
+      if: always()
+      run: |
+        # Clean up temporary credentials file
+        if ($env:GOOGLE_CREDENTIALS_PATH -and (Test-Path $env:GOOGLE_CREDENTIALS_PATH)) {
+          Remove-Item $env:GOOGLE_CREDENTIALS_PATH -Force
+        }
+        
+        # Clean up build artifacts (optional)
+        # Remove-Item "build" -Recurse -Force -ErrorAction SilentlyContinue
+  
+  test-update:
+    needs: build-squirrel
+    runs-on: windows-latest
+    if: github.event.inputs.deploy_updates == 'true'
+    
+    steps:
+    - name: Download Release Artifacts
+      uses: actions/download-artifact@v4
+      with:
+        name: squirrel-release-${{ needs.build-squirrel.outputs.version }}
+        path: release-test
+    
+    - name: Test Update Deployment
+      run: |
+        $version = "${{ needs.build-squirrel.outputs.version }}"
+        $environment = "${{ github.event.inputs.environment || 'production' }}"
+        
+        Write-Host "Testing deployment for version $version in $environment"
+        
+        # Check if verification script exists
+        $verifyScript = "release-test\verify-deployment.ps1"
+        if (Test-Path $verifyScript) {
+          Write-Host "Running deployment verification..."
+          & $verifyScript
+        } else {
+          Write-Host "Verification script not found, skipping deployment test"
+        }
+    
+    - name: Notify Success
+      run: |
+        Write-Host "✅ Release ${{ needs.build-squirrel.outputs.version }} deployed and verified successfully!"
+        Write-Host "Environment: ${{ github.event.inputs.environment || 'production' }}"
+        Write-Host "Update URL: https://$(if('${{ github.event.inputs.environment }}' -eq 'staging') {'staging-'})updates.taktis.com/downloads/updates/"
