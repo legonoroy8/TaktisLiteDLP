@@ -10,7 +10,8 @@ namespace TaktisLiteDLP
     public enum PasswordPromptResult
     {
         Cancelled,
-        Verified
+        Verified,
+        PasswordReset  // User successfully reset password using serial code
     }
 
     /// <summary>
@@ -207,6 +208,7 @@ namespace TaktisLiteDLP
             PasswordInput.Visibility = Visibility.Collapsed;
             VerifyButton.Visibility = Visibility.Collapsed;
             CancelButton.Visibility = Visibility.Collapsed;
+            ForgotPasswordButton.Visibility = Visibility.Collapsed; // Hide forgot password button during feedback
             
             // Show feedback message and OK button
             StatusMessage.Text = message;
@@ -225,6 +227,82 @@ namespace TaktisLiteDLP
         {
             // Close dialog with the already set result
             this.Close();
+        }
+
+        /// <summary>
+        /// Handle forgot password button click - launches serial code validation for password reset
+        /// </summary>
+        private void ForgotPasswordButton_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                // Confirm the user wants to proceed with password reset
+                var confirmResult = MessageBox.Show(
+                    "To reset your password, you will need to enter your software serial code.\n\n" +
+                    "This will clear your current password, and you can set a new one afterwards.\n\n" +
+                    "Do you want to continue?",
+                    "Reset Password Confirmation",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question);
+
+                if (confirmResult != MessageBoxResult.Yes)
+                {
+                    return; // User cancelled
+                }
+
+                // Create and show the serial code input dialog
+                var logger = new Logger();
+                var serialCodeDialog = new SerialCodeInputDialog(_settingsManager, logger);
+                serialCodeDialog.Owner = this;
+
+                bool? dialogResult = serialCodeDialog.ShowDialog();
+
+                // Check if validation was successful
+                if (dialogResult == true && serialCodeDialog.ValidationSuccessful)
+                {
+                    // Serial code validated successfully - clear the password
+                    _settingsManager.ClearPassword();
+                    
+                    // Set result to indicate password was reset
+                    Result = PasswordPromptResult.PasswordReset;
+                    
+                    // Show success message
+                    MessageBox.Show(
+                        "Password has been successfully reset using your serial code.\n\n" +
+                        "You can now set a new password in the Settings if desired.",
+                        "Password Reset Successful",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Information);
+
+                    // Close the password prompt dialog
+                    this.Close();
+                }
+                else if (dialogResult == true && !serialCodeDialog.ValidationSuccessful)
+                {
+                    // Dialog was closed but validation failed
+                    MessageBox.Show(
+                        "Serial code validation failed. Your password was not reset.\n\n" +
+                        "Please verify your serial code and try again, or contact support for assistance.",
+                        "Password Reset Failed",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Warning);
+                    
+                    // Keep the password prompt dialog open
+                }
+                // If dialogResult is false/null, user cancelled - just return to password prompt
+            }
+            catch (Exception ex)
+            {
+                // Log error and show user-friendly message
+                System.Diagnostics.Debug.WriteLine($"Error during password reset: {ex.Message}");
+                
+                MessageBox.Show(
+                    "An error occurred while attempting to reset your password.\n\n" +
+                    "Please try again or contact support if the problem persists.",
+                    "Password Reset Error",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error);
+            }
         }
     }
 }

@@ -1,5 +1,4 @@
-// SOFTWARE SERIAL CODE: 00000-00000-00000-00000-00000 [line 477](This should be changed to a secure randomly generated 25-character code)
-// This serial code is used for password recovery functionality - keep this secure and change from default
+
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -829,9 +828,10 @@ namespace TaktisLiteDLP
         
         /// <summary>
         /// Validates the serial code for password recovery and general authorization
+        /// Only validates against the securely stored serial code that was saved during setup
         /// </summary>
         /// <param name="inputSerialCode">Serial code entered by user</param>
-        /// <returns>True if serial code is valid</returns>
+        /// <returns>True if serial code matches the stored serial code</returns>
         public bool ValidateSerialCode(string inputSerialCode)
         {
             if (string.IsNullOrWhiteSpace(inputSerialCode))
@@ -839,7 +839,7 @@ namespace TaktisLiteDLP
 
             try
             {
-                // First check if we have a securely stored serial key
+                // Only validate against securely stored serial key that was saved during setup
                 var secureSerialKeyData = SecureStorage.RetrieveSerialKey();
                 if (secureSerialKeyData != null)
                 {
@@ -851,36 +851,38 @@ namespace TaktisLiteDLP
                     
                     if (isValid)
                     {
-                        _logger?.LogEvent("Serial code validated successfully using secure storage", "SettingsManager");
+                        _logger?.LogEvent("Serial code validated successfully using stored serial key", "SettingsManager");
                         SecureStorage.UpdateLastAccess();
                     }
                     else
                     {
-                        _logger?.LogEvent("Invalid serial code attempted (secure storage)", "SettingsManager", LogLevel.Warning);
+                        _logger?.LogEvent("Invalid serial code attempted - does not match stored key", "SettingsManager", LogLevel.Warning);
                     }
                     
                     return isValid;
                 }
                 else
                 {
-                    // Fallback to legacy validation for backward compatibility
-                    return ValidateLegacySerialCode(inputSerialCode);
+                    // No stored serial key found - user must complete setup first
+                    _logger?.LogEvent("Serial code validation failed - no stored serial key found. Setup required.", "SettingsManager", LogLevel.Warning);
+                    return false;
                 }
             }
             catch (Exception ex)
             {
                 _logger?.LogEvent($"Error during serial code validation: {ex.Message}", "SettingsManager", LogLevel.Error);
-                
-                // Fallback to legacy validation on error
-                return ValidateLegacySerialCode(inputSerialCode);
+                return false;
             }
         }
         
         /// <summary>
         /// Legacy serial code validation for backward compatibility
+        /// NOTE: This method is obsolete and should not be used.
+        /// Serial codes should only be validated against stored keys from the setup process.
         /// </summary>
         /// <param name="inputSerialCode">Serial code to validate</param>
         /// <returns>True if valid legacy serial code</returns>
+        [Obsolete("This method validates against hardcoded legacy serial codes and should not be used. Use ValidateSerialCode() which validates against stored serial keys from setup.")]
         private bool ValidateLegacySerialCode(string inputSerialCode)
         {
             // The legacy master serial code (should be migrated to secure storage)
@@ -1050,6 +1052,75 @@ namespace TaktisLiteDLP
         public bool HasValidSerialKey()
         {
             return SecureStorage.HasValidSerialKey();
+        }
+        
+        /// <summary>
+        /// Retrieves the stored serial key in decrypted form for password recovery operations
+        /// </summary>
+        /// <returns>The decrypted serial key string if available, null if not found or invalid</returns>
+        public string? GetStoredSerialKey()
+        {
+            try
+            {
+                var secureData = SecureStorage.RetrieveSerialKey();
+                if (secureData == null)
+                {
+                    _logger?.LogEvent("No serial key found in secure storage", "SettingsManager", LogLevel.Warning);
+                    return null;
+                }
+                
+                // Validate the retrieved key is not empty or invalid
+                if (string.IsNullOrWhiteSpace(secureData.SerialKey))
+                {
+                    _logger?.LogEvent("Retrieved serial key is empty or invalid", "SettingsManager", LogLevel.Warning);
+                    return null;
+                }
+                
+                _logger?.LogEvent("Serial key retrieved successfully for password recovery", "SettingsManager");
+                return secureData.SerialKey;
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error retrieving stored serial key: {ex.Message}", "SettingsManager", LogLevel.Error);
+                return null;
+            }
+        }
+        
+        /// <summary>
+        /// Gets a masked version of the stored serial key for safe display in UI
+        /// Shows first group and masks the rest (e.g., "12345-***-***-***-***")
+        /// </summary>
+        /// <returns>Masked serial key string, or null if no key stored</returns>
+        public string? GetMaskedStoredSerialKey()
+        {
+            try
+            {
+                var serialKey = GetStoredSerialKey();
+                if (string.IsNullOrWhiteSpace(serialKey))
+                    return null;
+                    
+                // Split by dashes and mask all but the first group
+                var parts = serialKey.Split('-');
+                if (parts.Length >= 2)
+                {
+                    var masked = parts[0];
+                    for (int i = 1; i < parts.Length; i++)
+                    {
+                        masked += "-***";
+                    }
+                    return masked;
+                }
+                
+                // Fallback: mask most of the key if not in expected format
+                return serialKey.Length > 5 ? 
+                    serialKey.Substring(0, 5) + "-***-***-***-***" : 
+                    "***-***-***-***-***";
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error creating masked serial key: {ex.Message}", "SettingsManager", LogLevel.Error);
+                return "***-***-***-***-***";
+            }
         }
         
         /// <summary>

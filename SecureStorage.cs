@@ -8,16 +8,22 @@ namespace TaktisLiteDLP
 {
     /// <summary>
     /// Provides secure storage for sensitive data using Windows DPAPI encryption
-    /// Data is encrypted and bound to the current machine and user
+    /// V1: DPAPI CurrentUser + dynamic entropy (MachineId) — legacy
+    /// V2: DPAPI LocalMachine + no entropy — preferred (stable across users)
     /// </summary>
     public static class SecureStorage
     {
         private const string StorageDirectory = "TaktisLiteDLP";
-        private const string SecureFileName = "secure_data.dat";
-        private const string DataMagicHeader = "TKTDLP_SECURE_V1";
+        private const string SecureFileName = "secure_data.dat"; // V1 legacy file name
+        private const string DataMagicHeader = "TKTDLP_SECURE_V1"; // legacy header
+
+        // V2 constants
+        private const string DataMagicHeaderV2 = "TKTDLP_SECURE_V2";
+        private const string CryptoVersionV2 = "DPAPI_LM_V2";
+        private const string SecureFileNameV2 = "SerialKey_v2.dpapi";
 
         /// <summary>
-        /// Encrypted data container
+        /// Encrypted data container (V1 and V2)
         /// </summary>
         private class SecureDataContainer
         {
@@ -27,6 +33,7 @@ namespace TaktisLiteDLP
             public DateTime CreatedUtc { get; set; }
             public DateTime LastAccessUtc { get; set; }
             public string DataType { get; set; } = string.Empty;
+            public string? CryptoVersion { get; set; } // V2: DPAPI_LM_V2
         }
 
         /// <summary>
@@ -52,17 +59,25 @@ namespace TaktisLiteDLP
         /// <returns>True if storage was successful</returns>
         public static bool StoreSerialKey(SecureSerialKeyData serialKeyData)
         {
+            // Legacy entry point (kept for backward source compatibility) — redirect to V2
+            return StoreSerialKeyV2(serialKeyData);
+        }
+
+        /// <summary>
+        /// Stores serial key data securely using DPAPI LocalMachine (V2)
+        /// </summary>
+        public static bool StoreSerialKeyV2(SecureSerialKeyData serialKeyData)
+        {
             try
             {
-                // Ensure the machine ID is current
+                // Ensure the machine ID is current (stored as metadata only)
                 serialKeyData.MachineId = MachineIdentifier.GetMachineId();
                 
-                return StoreSecureData("SerialKey", serialKeyData);
+                return StoreSecureDataV2("SerialKey", serialKeyData);
             }
             catch (Exception ex)
             {
-                // Log error but don't expose details
-                System.Diagnostics.Debug.WriteLine($"Failed to store serial key: {ex.Message}");
+                System.Diagnostics.Debug.WriteLine($"[SecureStorage V2] Failed to store serial key: {ex.Message}");
                 return false;
             }
         }
@@ -73,33 +88,55 @@ namespace TaktisLiteDLP
         /// <returns>Serial key data if found and valid, null otherwise</returns>
         public static SecureSerialKeyData? RetrieveSerialKey()
         {
+            // Legacy entry point — now returns V2 only
+            return RetrieveSerialKeyV2();
+        }
+
+        /// <summary>
+        /// Retrieves securely stored serial key data (V2 only)
+        /// </summary>
+        public static SecureSerialKeyData? RetrieveSerialKeyV2()
+        {
             try
             {
-                var data = RetrieveSecureData<SecureSerialKeyData>("SerialKey");
+                System.Diagnostics.Debug.WriteLine($"[SecureStorage V2] Starting RetrieveSerialKeyV2()");
+                var data = RetrieveSecureDataV2<SecureSerialKeyData>("SerialKey");
                 if (data == null)
-                    return null;
-
-                // Validate machine ID
-                if (!MachineIdentifier.ValidateMachineId(data.MachineId))
                 {
-                    // Machine ID doesn't match - data may have been copied from another machine
-                    DeleteSerialKey(); // Clean up invalid data
+                    System.Diagnostics.Debug.WriteLine($"[SecureStorage] RetrieveSecureData returned null - no data found");
                     return null;
                 }
+                
+                System.Diagnostics.Debug.WriteLine($"[SecureStorage] Data retrieved, validating machine ID");
+                System.Diagnostics.Debug.WriteLine($"[SecureStorage] Stored Machine ID: {data.MachineId}");
+                
+                var currentMachineId = MachineIdentifier.GetMachineId();
+                System.Diagnostics.Debug.WriteLine($"[SecureStorage V2] Current Machine ID: {currentMachineId}");
+
+                // For V2, do not block on mismatch — just log for telemetry; device binding is from DPAPI-LM
+                if (!MachineIdentifier.ValidateMachineId(data.MachineId))
+                {
+                    System.Diagnostics.Debug.WriteLine($"[SecureStorage V2] Machine ID mismatch (stored={data.MachineId}, current={currentMachineId})");
+                }
+                
+                System.Diagnostics.Debug.WriteLine($"[SecureStorage V2] Machine ID check completed");
 
                 // Check if data has expired
                 if (data.ExpirationDate != DateTime.MaxValue && data.ExpirationDate < DateTime.Now)
                 {
+                    System.Diagnostics.Debug.WriteLine($"[SecureStorage] Serial key EXPIRED ({data.ExpirationDate}) - deleting expired data");
                     DeleteSerialKey(); // Clean up expired data
                     return null;
                 }
-
+                
+                System.Diagnostics.Debug.WriteLine($"[SecureStorage] Serial key validation successful - returning data");
                 return data;
             }
             catch (Exception ex)
             {
-                // Log error but don't expose details
-                System.Diagnostics.Debug.WriteLine($"Failed to retrieve serial key: {ex.Message}");
+                // Enhanced error logging
+                System.Diagnostics.Debug.WriteLine($"[SecureStorage] Exception in RetrieveSerialKey: {ex.Message}");
+                System.Diagnostics.Debug.WriteLine($"[SecureStorage] Exception stack trace: {ex.StackTrace}");
                 return null;
             }
         }
@@ -119,7 +156,8 @@ namespace TaktisLiteDLP
         /// <returns>True if deletion was successful</returns>
         public static bool DeleteSerialKey()
         {
-            return DeleteSecureData("SerialKey");
+            // Redirect to V2
+            return DeleteSecureDataV2("SerialKey");
         }
 
         /// <summary>
@@ -129,7 +167,7 @@ namespace TaktisLiteDLP
         {
             try
             {
-                var data = RetrieveSerialKey();
+                var data = RetrieveSerialKeyV2();
                 if (data != null)
                 {
                     // Re-store with updated access time
@@ -153,9 +191,10 @@ namespace TaktisLiteDLP
         /// <returns>True if storage was successful</returns>
         public static bool StoreSecureData<T>(string key, T data)
         {
+            // Legacy V1 writer (kept for reference). Not used by new flows.
             try
             {
-                var storagePath = GetStorageFilePath(key);
+                var storagePath = GetStorageFilePath_V1(key);
                 EnsureStorageDirectoryExists();
 
                 // Serialize the data
@@ -203,18 +242,158 @@ namespace TaktisLiteDLP
         }
 
         /// <summary>
-        /// Retrieves securely stored data
+        /// V2 writer: DPAPI LocalMachine, no entropy, new file and header
+        /// </summary>
+        public static bool StoreSecureDataV2<T>(string key, T data)
+        {
+            try
+            {
+                var storagePath = GetStorageFilePath_V2(key);
+                EnsureStorageDirectoryExists();
+
+                // Serialize the data (payload)
+                var jsonData = JsonSerializer.Serialize(data, new JsonSerializerOptions
+                {
+                    WriteIndented = false,
+                    PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+                });
+
+                // Encrypt using DPAPI LocalMachine without entropy
+                var encryptedBytes = ProtectedData.Protect(
+                    Encoding.UTF8.GetBytes(jsonData),
+                    null,
+                    DataProtectionScope.LocalMachine
+                );
+
+                // Create container with metadata
+                var container = new SecureDataContainer
+                {
+                    MagicHeader = DataMagicHeaderV2,
+                    CryptoVersion = CryptoVersionV2,
+                    MachineId = MachineIdentifier.GetMachineId(),
+                    EncryptedData = Convert.ToBase64String(encryptedBytes),
+                    CreatedUtc = DateTime.UtcNow,
+                    LastAccessUtc = DateTime.UtcNow,
+                    DataType = typeof(T).Name
+                };
+
+                // Serialize and save container
+                var containerJson = JsonSerializer.Serialize(container, new JsonSerializerOptions
+                {
+                    WriteIndented = true,
+                    PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+                });
+
+                // Atomic write: write to temp then move
+                var tmp = storagePath + ".tmp";
+                File.WriteAllText(tmp, containerJson, Encoding.UTF8);
+                if (File.Exists(storagePath)) File.SetAttributes(storagePath, FileAttributes.Normal);
+                if (File.Exists(storagePath)) File.Delete(storagePath);
+                File.Move(tmp, storagePath);
+
+                File.SetAttributes(storagePath, FileAttributes.Hidden | FileAttributes.System);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[SecureStorage V2] StoreSecureDataV2 error: {ex.Message}");
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// V2 reader: DPAPI LocalMachine, no entropy
+        /// </summary>
+        public static T? RetrieveSecureDataV2<T>(string key) where T : class
+        {
+            try
+            {
+                System.Diagnostics.Debug.WriteLine($"[SecureStorage V2] RetrieveSecureDataV2<{typeof(T).Name}>('{key}')");
+                
+                var storagePath = GetStorageFilePath_V2(key);
+                System.Diagnostics.Debug.WriteLine($"[SecureStorage V2] Storage path: {storagePath}");
+                
+                if (!File.Exists(storagePath))
+                {
+                    System.Diagnostics.Debug.WriteLine($"[SecureStorage V2] File does not exist at: {storagePath}");
+                    return null;
+                }
+                
+                System.Diagnostics.Debug.WriteLine($"[SecureStorage V2] File exists, reading container JSON");
+
+                // Read and deserialize container
+                var containerJson = File.ReadAllText(storagePath, Encoding.UTF8);
+                var container = JsonSerializer.Deserialize<SecureDataContainer>(containerJson, new JsonSerializerOptions
+                {
+                    PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+                });
+
+                if (container == null || container.MagicHeader != DataMagicHeaderV2)
+                {
+                    System.Diagnostics.Debug.WriteLine($"[SecureStorage V2] Invalid container or magic header mismatch");
+                    return null;
+                }
+                
+                System.Diagnostics.Debug.WriteLine($"[SecureStorage V2] Container valid, attempting DPAPI LocalMachine decryption");
+
+                // Decrypt the data using LocalMachine scope, no entropy
+                var encryptedBytes = Convert.FromBase64String(container.EncryptedData);
+                var decryptedBytes = ProtectedData.Unprotect(
+                    encryptedBytes,
+                    null,
+                    DataProtectionScope.LocalMachine
+                );
+                
+                System.Diagnostics.Debug.WriteLine($"[SecureStorage V2] DPAPI decryption successful, deserializing JSON");
+
+                var jsonData = Encoding.UTF8.GetString(decryptedBytes);
+                var data = JsonSerializer.Deserialize<T>(jsonData, new JsonSerializerOptions
+                {
+                    PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+                });
+                
+                if (data != null)
+                {
+                    System.Diagnostics.Debug.WriteLine($"[SecureStorage V2] Data deserialization successful");
+                }
+                else
+                {
+                    System.Diagnostics.Debug.WriteLine($"[SecureStorage V2] Data deserialization returned null");
+                }
+
+                return data;
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[SecureStorage V2] Exception in RetrieveSecureDataV2<{typeof(T).Name}>: {ex.Message}");
+                System.Diagnostics.Debug.WriteLine($"[SecureStorage V2] Exception type: {ex.GetType().Name}");
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Retrieves securely stored data (V1 legacy)
         /// </summary>
         /// <typeparam name="T">Type of object to retrieve</typeparam>
         /// <param name="key">Storage key</param>
         /// <returns>Retrieved data or null if not found/invalid</returns>
         public static T? RetrieveSecureData<T>(string key) where T : class
         {
+            // Legacy V1 reader
             try
             {
-                var storagePath = GetStorageFilePath(key);
+                System.Diagnostics.Debug.WriteLine($"[SecureStorage] RetrieveSecureData<{typeof(T).Name}>('{key}')");
+                
+                var storagePath = GetStorageFilePath_V1(key);
+                System.Diagnostics.Debug.WriteLine($"[SecureStorage] Storage path: {storagePath}");
+                
                 if (!File.Exists(storagePath))
+                {
+                    System.Diagnostics.Debug.WriteLine($"[SecureStorage] File does not exist at: {storagePath}");
                     return null;
+                }
+                
+                System.Diagnostics.Debug.WriteLine($"[SecureStorage] File exists, reading container JSON");
 
                 // Read and deserialize container
                 var containerJson = File.ReadAllText(storagePath, Encoding.UTF8);
@@ -224,29 +403,44 @@ namespace TaktisLiteDLP
                 });
 
                 if (container == null || container.MagicHeader != DataMagicHeader)
+                {
+                    System.Diagnostics.Debug.WriteLine($"[SecureStorage] Invalid container or magic header");
                     return null;
+                }
+                
+                System.Diagnostics.Debug.WriteLine($"[SecureStorage] Container valid, checking machine ID");
+                System.Diagnostics.Debug.WriteLine($"[SecureStorage] Container Machine ID: {container.MachineId}");
 
                 // Validate machine ID
                 if (!MachineIdentifier.ValidateMachineId(container.MachineId))
+                {
+                    System.Diagnostics.Debug.WriteLine($"[SecureStorage] Machine ID validation failed in container");
                     return null;
+                }
+                
+                System.Diagnostics.Debug.WriteLine($"[SecureStorage] Machine ID valid, attempting DPAPI decryption");
 
-                // Decrypt the data
+                // Decrypt the data (V1)
                 var encryptedBytes = Convert.FromBase64String(container.EncryptedData);
                 var decryptedBytes = ProtectedData.Unprotect(
                     encryptedBytes,
                     GetAdditionalEntropy(),
                     DataProtectionScope.CurrentUser
                 );
+                
+                System.Diagnostics.Debug.WriteLine($"[SecureStorage] DPAPI decryption successful, deserializing JSON");
 
                 var jsonData = Encoding.UTF8.GetString(decryptedBytes);
                 var data = JsonSerializer.Deserialize<T>(jsonData, new JsonSerializerOptions
                 {
                     PropertyNamingPolicy = JsonNamingPolicy.CamelCase
                 });
-
-                // Update last access time
+                
                 if (data != null)
                 {
+                    System.Diagnostics.Debug.WriteLine($"[SecureStorage] Data deserialization successful");
+                    
+                    // Update last access time
                     container.LastAccessUtc = DateTime.UtcNow;
                     var updatedContainerJson = JsonSerializer.Serialize(container, new JsonSerializerOptions
                     {
@@ -255,28 +449,52 @@ namespace TaktisLiteDLP
                     });
                     File.WriteAllText(storagePath, updatedContainerJson, Encoding.UTF8);
                 }
+                else
+                {
+                    System.Diagnostics.Debug.WriteLine($"[SecureStorage] Data deserialization returned null");
+                }
 
                 return data;
             }
-            catch
+            catch (Exception ex)
             {
+                System.Diagnostics.Debug.WriteLine($"[SecureStorage] Exception in RetrieveSecureData<{typeof(T).Name}>: {ex.Message}");
+                System.Diagnostics.Debug.WriteLine($"[SecureStorage] Exception stack trace: {ex.StackTrace}");
                 return null;
             }
         }
 
         /// <summary>
-        /// Deletes securely stored data
+        /// Deletes securely stored data (V1 legacy)
         /// </summary>
-        /// <param name="key">Storage key</param>
-        /// <returns>True if deletion was successful</returns>
         public static bool DeleteSecureData(string key)
         {
             try
             {
-                var storagePath = GetStorageFilePath(key);
+                var storagePath = GetStorageFilePath_V1(key);
                 if (File.Exists(storagePath))
                 {
-                    // Remove hidden/system attributes before deletion
+                    File.SetAttributes(storagePath, FileAttributes.Normal);
+                    File.Delete(storagePath);
+                }
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Deletes V2 data
+        /// </summary>
+        public static bool DeleteSecureDataV2(string key)
+        {
+            try
+            {
+                var storagePath = GetStorageFilePath_V2(key);
+                if (File.Exists(storagePath))
+                {
                     File.SetAttributes(storagePath, FileAttributes.Normal);
                     File.Delete(storagePath);
                 }
@@ -297,7 +515,23 @@ namespace TaktisLiteDLP
         {
             try
             {
-                var storagePath = GetStorageFilePath(key);
+                var storagePath = GetStorageFilePath_V1(key);
+                return File.Exists(storagePath);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// V2 existence check
+        /// </summary>
+        public static bool HasSecureDataV2(string key)
+        {
+            try
+            {
+                var storagePath = GetStorageFilePath_V2(key);
                 return File.Exists(storagePath);
             }
             catch
@@ -316,10 +550,16 @@ namespace TaktisLiteDLP
             return Path.Combine(appDataPath, StorageDirectory);
         }
 
-        private static string GetStorageFilePath(string key)
+        private static string GetStorageFilePath_V1(string key)
         {
             var safeKey = string.Join("_", key.Split(Path.GetInvalidFileNameChars()));
             return Path.Combine(GetStorageDirectory(), $"{safeKey}_{SecureFileName}");
+        }
+
+        private static string GetStorageFilePath_V2(string key)
+        {
+            // V2 uses a single file name regardless of key to avoid legacy collisions
+            return Path.Combine(GetStorageDirectory(), SecureFileNameV2);
         }
 
         private static void EnsureStorageDirectoryExists()
@@ -335,7 +575,7 @@ namespace TaktisLiteDLP
 
         private static byte[] GetAdditionalEntropy()
         {
-            // Use machine-specific entropy to make encryption machine-bound
+            // Legacy V1 entropy (kept for potential tooling use). Not used by V2.
             var entropy = $"TaktisLiteDLP_{MachineIdentifier.GetMachineId()}_{Environment.MachineName}";
             return Encoding.UTF8.GetBytes(entropy);
         }
@@ -351,9 +591,9 @@ namespace TaktisLiteDLP
             var info = new StringBuilder();
             info.AppendLine($"Storage Directory: {GetStorageDirectory()}");
             info.AppendLine($"Directory Exists: {Directory.Exists(GetStorageDirectory())}");
-            info.AppendLine($"Serial Key Stored: {HasValidSerialKey()}");
+            info.AppendLine($"Serial Key Stored (V2): {HasValidSerialKey()}");
             
-            var serialKeyData = RetrieveSerialKey();
+            var serialKeyData = RetrieveSerialKeyV2();
             if (serialKeyData != null)
             {
                 info.AppendLine($"Serial Key Validation Date: {serialKeyData.ValidationDate}");
@@ -380,7 +620,7 @@ namespace TaktisLiteDLP
                 if (!Directory.Exists(storageDir))
                     return 0;
 
-                var files = Directory.GetFiles(storageDir, $"*_{SecureFileName}");
+                var files = Directory.GetFiles(storageDir, $"*_{SecureFileName}"); // legacy V1 files
                 var cutoffDate = DateTime.UtcNow.AddDays(-90); // Clean files older than 90 days
 
                 foreach (var file in files)

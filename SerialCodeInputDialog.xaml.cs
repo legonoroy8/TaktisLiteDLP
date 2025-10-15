@@ -183,7 +183,7 @@ namespace TaktisLiteDLP
         }
         
         /// <summary>
-        /// Check if we have a stored serial key and offer to use it
+        /// Check if we have a stored serial key (V2) and offer to use it
         /// </summary>
         private void CheckForStoredSerialKey()
         {
@@ -191,8 +191,12 @@ namespace TaktisLiteDLP
             {
                 if (_settingsManager?.HasValidSerialKey() == true)
                 {
+                    // Get masked key for display
+                    var maskedKey = _settingsManager.GetMaskedStoredSerialKey();
+                    var keyDisplay = !string.IsNullOrEmpty(maskedKey) ? $"\n\nStored key: {maskedKey}" : "";
+                    
                     var result = MessageBox.Show(
-                        "A validated serial key is already stored on this system.\n\n" +
+                        "A validated serial key is already stored on this system." + keyDisplay + "\n\n" +
                         "Would you like to use the stored key for password recovery?\n\n" +
                         "Click 'Yes' to use stored key, or 'No' to enter a different serial code.",
                         "Stored Serial Key Available",
@@ -204,6 +208,12 @@ namespace TaktisLiteDLP
                         UseStoredSerialKey();
                     }
                 }
+                else
+                {
+                    // V2 file not found - force re-setup
+                    _logger?.LogEvent("No V2 serial key found - forcing re-setup", "SerialCodeInputDialog", LogLevel.Warning);
+                    ForceResetupFlow();
+                }
             }
             catch (Exception ex)
             {
@@ -213,24 +223,96 @@ namespace TaktisLiteDLP
         }
         
         /// <summary>
-        /// Use the stored serial key for validation
+        /// Force re-setup flow when V2 file is not found
+        /// </summary>
+        private void ForceResetupFlow()
+        {
+            try
+            {
+                // Delete setup completion flag to force setup window on next launch
+                var setupFlagFile = System.IO.Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    "TaktisLiteDLP", "setup_completed.flag");
+                    
+                if (System.IO.File.Exists(setupFlagFile))
+                {
+                    System.IO.File.Delete(setupFlagFile);
+                    _logger?.LogEvent("Setup completion flag deleted", "SerialCodeInputDialog");
+                }
+                
+                // Show message to user
+                MessageBox.Show(
+                    "Local serial key storage not found or is invalid.\n\n" +
+                    "The application will now close and you'll need to complete the setup process again.\n\n" +
+                    "If you continue to experience issues, please contact support.",
+                    "Setup Required",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+                    
+                // Close this dialog and shut down the application
+                DialogResult = false;
+                this.Close();
+                
+                // Shut down the application
+                Application.Current.Shutdown();
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error during force re-setup: {ex.Message}", "SerialCodeInputDialog", LogLevel.Error);
+            }
+        }
+        
+        /// <summary>
+        /// Use the stored serial key for validation and password recovery
         /// </summary>
         private void UseStoredSerialKey()
         {
             try
             {
-                // The SettingsManager.ValidateSerialCode will handle reading the stored key
-                // We just need to signal that validation was successful
-                ValidationSuccessful = true;
-                DialogResult = true;
-                _logger?.LogEvent("Password recovery using stored serial key", "SerialCodeInputDialog");
-                this.Close();
+                // Retrieve the actual stored serial key
+                var storedSerialKey = _settingsManager?.GetStoredSerialKey();
+                
+                if (string.IsNullOrWhiteSpace(storedSerialKey))
+                {
+                    _logger?.LogEvent("Failed to retrieve stored serial key - key is null or empty", "SerialCodeInputDialog", LogLevel.Error);
+                    MessageBox.Show(
+                        "Unable to retrieve the stored serial key.\n\n" +
+                        "The key may be corrupted or inaccessible. Please enter your serial code manually.",
+                        "Error Retrieving Stored Key",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Warning);
+                    return;
+                }
+                
+                // Validate the retrieved key to ensure it's still valid
+                bool isValid = _settingsManager?.ValidateSerialCode(storedSerialKey) ?? false;
+                
+                if (isValid)
+                {
+                    // Success - the stored key is valid, use it for password recovery
+                    ValidationSuccessful = true;
+                    DialogResult = true;
+                    _logger?.LogEvent($"Password recovery successful using stored serial key (first 5 chars: {storedSerialKey.Substring(0, Math.Min(5, storedSerialKey.Length))})", "SerialCodeInputDialog");
+                    this.Close();
+                }
+                else
+                {
+                    _logger?.LogEvent("Stored serial key validation failed", "SerialCodeInputDialog", LogLevel.Warning);
+                    MessageBox.Show(
+                        "The stored serial key is no longer valid.\n\n" +
+                        "This may indicate the key has expired or been corrupted. Please enter your serial code manually.",
+                        "Invalid Stored Key",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Warning);
+                }
             }
             catch (Exception ex)
             {
                 _logger?.LogEvent($"Error using stored serial key: {ex.Message}", "SerialCodeInputDialog", LogLevel.Error);
                 MessageBox.Show(
-                    "Error accessing stored serial key. Please enter your serial code manually.",
+                    "An error occurred while accessing the stored serial key.\n\n" +
+                    "Please enter your serial code manually.\n\n" +
+                    $"Error details: {ex.Message}",
                     "Error",
                     MessageBoxButton.OK,
                     MessageBoxImage.Warning);
@@ -291,18 +373,35 @@ namespace TaktisLiteDLP
                 }
                 else
                 {
-                    MessageBox.Show(
-                        "Invalid serial code. Please check your software documentation or contact support.",
-                        "Invalid Serial Code",
-                        MessageBoxButton.OK,
-                        MessageBoxImage.Error);
+                    // Check if there's no stored serial key at all
+                    if (_settingsManager?.HasValidSerialKey() == false)
+                    {
+                        MessageBox.Show(
+                            "No validated serial code found on this system.\n\n" +
+                            "Please run the setup process first to validate and store your serial code.\n\n" +
+                            "If you have already completed setup, please contact support.",
+                            "Setup Required",
+                            MessageBoxButton.OK,
+                            MessageBoxImage.Warning);
+                    }
+                    else
+                    {
+                        MessageBox.Show(
+                            "The entered serial code does not match the one stored on this system.\n\n" +
+                            "Please enter the same serial code that was used during setup.\n\n" +
+                            "If you need assistance, please contact support.",
+                            "Invalid Serial Code",
+                            MessageBoxButton.OK,
+                            MessageBoxImage.Error);
+                    }
                 }
             }
             catch (Exception ex)
             {
                 _logger?.LogEvent($"Error during local validation: {ex.Message}", "SerialCodeInputDialog", LogLevel.Error);
                 MessageBox.Show(
-                    "Error validating serial code. Please try again or contact support.",
+                    "Error validating serial code. Please try again or contact support.\n\n" +
+                    $"Technical details: {ex.GetType().Name}",
                     "Validation Error",
                     MessageBoxButton.OK,
                     MessageBoxImage.Error);
