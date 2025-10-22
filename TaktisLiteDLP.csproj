@@ -62,4 +62,24 @@
     <Message Text="Published startup stub to '$(StartupStubTargetPath)'" Condition="Exists('$(StartupStubTargetPath)')" Importance="high" />
   </Target>
 
+  <!-- Post-build step to copy sidekick watchdog executable to output directory -->
+  <!-- Phase 1 Step 1: Updated to publish sidekick as self-contained -->
+  <Target Name="CopySidekick" AfterTargets="Build">
+    <PropertyGroup>
+      <SidekickProjectDir>$(MSBuildProjectDirectory)\..\TLDLP.sidekick\</SidekickProjectDir>
+      <SidekickPublishOut>$(SidekickProjectDir)bin\$(Configuration)\net6.0-windows\win-x64\publish\</SidekickPublishOut>
+    </PropertyGroup>
+    
+    <!-- Publish the sidekick project as self-contained single file -->
+    <Exec Command="dotnet publish &quot;$(SidekickProjectDir)TLDLP.sidekick.csproj&quot; --configuration $(Configuration) --runtime win-x64 --self-contained true -p:PublishSingleFile=true --verbosity minimal" />
+    
+    <!-- Copy sidekick executable from publish output to main output directory -->
+    <ItemGroup>
+      <SidekickExe Include="$(SidekickPublishOut)TLDLP.sidekick.exe" />
+    </ItemGroup>
+    <Copy SourceFiles="@(SidekickExe)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" Condition="Exists('@(SidekickExe)')" />
+    
+    <Message Text="Published and copied self-contained sidekick watchdog to output directory" Condition="Exists('@(SidekickExe)')" Importance="high" />
+  </Target>
+
 </Project>

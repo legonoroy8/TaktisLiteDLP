@@ -15,6 +15,9 @@ using WinForms = System.Windows.Forms;
 using Taktis_Lite_DLP;
 using System.Collections.Generic;
 using System.IO;
+using System.Diagnostics;
+using System.Security.Principal;
+using System.Threading;
 
 namespace TaktisLiteDLP
 {
@@ -92,6 +95,10 @@ namespace TaktisLiteDLP
         
         // Auto-update system
         private SimpleUpdateChecker? _updateChecker;
+        
+        // Sidekick watchdog process management
+        private System.Diagnostics.Process? _sidekickProc;
+        private System.Timers.Timer? _sidekickMonitor;
 
         /// <summary>
         /// Constructor - initializes the main window
@@ -137,6 +144,22 @@ namespace TaktisLiteDLP
                 
                 // Validate tray settings integration for debugging
                 ValidateTraySettingsIntegration();
+                
+                // Clear any old clean shutdown sentinel and start sidekick watchdog
+                try
+                {
+                    var sent = GetSentinelPath();
+                    if (File.Exists(sent))
+                    {
+                        File.Delete(sent);
+                        _logger?.LogEvent("Cleared old shutdown sentinel", "MainWindow");
+                    }
+                    StartSidekick();
+                }
+                catch (Exception sidekickEx)
+                {
+                    _logger?.LogEvent($"Non-critical error with sidekick: {sidekickEx.Message}", "MainWindow", LogLevel.Warning);
+                }
                 
                 // Register cleanup and window state events
                 this.Closing += Window_Closing;
@@ -451,6 +474,142 @@ namespace TaktisLiteDLP
                 _logger?.LogEvent($"Error handling update available event: {ex.Message}", "MainWindow", LogLevel.Error);
             }
         }
+        #endregion
+        
+        #region Sidekick Watchdog Management
+        
+        /// <summary>
+        /// Gets the path to the clean shutdown sentinel file
+        /// </summary>
+        private string GetSentinelPath()
+        {
+            return System.IO.Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "TLDLP", "clean_shutdown.flag");
+        }
+        
+        /// <summary>
+        /// Gets the name of the exit event for coordinating shutdown
+        /// </summary>
+        private string GetExitEventName()
+        {
+            string sid = WindowsIdentity.GetCurrent()?.User?.Value ?? "UNKNOWN";
+            return $@"Local\TLDLP_EXIT_{sid}";
+        }
+        
+        /// <summary>
+        /// Starts the sidekick watchdog process
+        /// </summary>
+        private void StartSidekick()
+        {
+            try
+            {
+                var exe = System.IO.Path.Combine(AppContext.BaseDirectory, "TLDLP.sidekick.exe");
+                if (!File.Exists(exe))
+                {
+                    _logger?.LogEvent("Sidekick executable not found - watchdog disabled", "MainWindow", LogLevel.Warning);
+                    return;
+                }
+                
+                // Check if sidekick is already running
+                if (Process.GetProcessesByName("TLDLP.sidekick").Length > 0)
+                {
+                    _logger?.LogEvent("Sidekick already running - skipping launch", "MainWindow");
+                    return;
+                }
+                
+                // Phase 1 Step 2: Launch sidekick directly without shell (faster, fewer security checks)
+                var psi = new ProcessStartInfo
+                {
+                    FileName = exe,
+                    UseShellExecute = false,  // Changed from true - direct process launch
+                    CreateNoWindow = true,
+                    WindowStyle = ProcessWindowStyle.Hidden,
+                    WorkingDirectory = System.IO.Path.GetDirectoryName(exe),  // Add explicit working directory
+                    Arguments = $"--main-path \"{System.IO.Path.Combine(AppContext.BaseDirectory, "TaktisLiteDLP.exe")}\" --main-name TaktisLiteDLP"
+                };
+                
+                _sidekickProc = Process.Start(psi);
+                _logger?.LogEvent("Sidekick watchdog started successfully", "MainWindow");
+                
+                // Monitor sidekick and restart if it crashes
+                _sidekickMonitor = new System.Timers.Timer(5000);
+                _sidekickMonitor.Elapsed += (s, e) =>
+                {
+                    try
+                    {
+                        if (_sidekickProc == null || _sidekickProc.HasExited)
+                        {
+                            _logger?.LogEvent("Sidekick watchdog stopped - restarting", "MainWindow", LogLevel.Warning);
+                            _sidekickProc = Process.Start(psi);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger?.LogEvent($"Error restarting sidekick: {ex.Message}", "MainWindow", LogLevel.Error);
+                    }
+                };
+                _sidekickMonitor.Start();
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Failed to start sidekick watchdog: {ex.Message}", "MainWindow", LogLevel.Warning);
+            }
+        }
+        
+        /// <summary>
+        /// Stops the sidekick watchdog process
+        /// </summary>
+        private void StopSidekick()
+        {
+            try
+            {
+                // Stop the monitor timer
+                _sidekickMonitor?.Stop();
+                _sidekickMonitor?.Dispose();
+                _sidekickMonitor = null;
+                
+                // Signal sidekick to stop via exit event
+                var exitEventName = GetExitEventName();
+                try
+                {
+                    using (var evt = new EventWaitHandle(false, EventResetMode.ManualReset, exitEventName))
+                    {
+                        evt.Set();
+                    }
+                }
+                catch (Exception evtEx)
+                {
+                    _logger?.LogEvent($"Error signaling exit event: {evtEx.Message}", "MainWindow", LogLevel.Warning);
+                }
+                
+                // Create clean shutdown sentinel file
+                var sent = GetSentinelPath();
+                try
+                {
+                    Directory.CreateDirectory(System.IO.Path.GetDirectoryName(sent)!);
+                    File.WriteAllText(sent, DateTime.UtcNow.ToString("o"));
+                }
+                catch (Exception fileEx)
+                {
+                    _logger?.LogEvent($"Error creating sentinel file: {fileEx.Message}", "MainWindow", LogLevel.Warning);
+                }
+                
+                // Dispose process reference
+                if (_sidekickProc != null && !_sidekickProc.HasExited)
+                {
+                    _sidekickProc.Dispose();
+                    _sidekickProc = null;
+                }
+                
+                _logger?.LogEvent("Sidekick watchdog stopped successfully", "MainWindow");
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogEvent($"Error stopping sidekick: {ex.Message}", "MainWindow", LogLevel.Warning);
+            }
+        }
+        
         #endregion
 
         /// <summary>
@@ -3126,6 +3285,9 @@ namespace TaktisLiteDLP
                 
                 // Stop file deletion protection
                 StopFileDeletionProtection();
+                
+                // Stop sidekick watchdog
+                StopSidekick();
                 
                 // Clear temporary authorizations
                 _temporaryAuthorizations.Clear();
