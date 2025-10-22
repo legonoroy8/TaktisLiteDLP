@@ -41,6 +41,12 @@
     <EmbeddedResource Remove="StartupStub\**" />
     <None Remove="StartupStub\**" />
     <Page Remove="StartupStub\**" />
+    
+    <!-- Exclude TLDLP.sidekick from main project compilation -->
+    <Compile Remove="TLDLP.sidekick\**" />
+    <EmbeddedResource Remove="TLDLP.sidekick\**" />
+    <None Remove="TLDLP.sidekick\**" />
+    <Page Remove="TLDLP.sidekick\**" />
   </ItemGroup>
 
   <!-- Post-build step to publish and copy startup stub to output directory -->
@@ -66,7 +72,7 @@
   <!-- Phase 1 Step 1: Updated to publish sidekick as self-contained -->
   <Target Name="CopySidekick" AfterTargets="Build">
     <PropertyGroup>
-      <SidekickProjectDir>$(MSBuildProjectDirectory)\..\TLDLP.sidekick\</SidekickProjectDir>
+      <SidekickProjectDir>$(MSBuildProjectDirectory)\TLDLP.sidekick\</SidekickProjectDir>
       <SidekickPublishOut>$(SidekickProjectDir)bin\$(Configuration)\net6.0-windows\win-x64\publish\</SidekickPublishOut>
     </PropertyGroup>
     

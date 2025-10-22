@@ -1,0 +1,25 @@
+# Build results
+[Bb]in/
+[Oo]bj/
+
+# User-specific files
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# Visual Studio cache/options
+.vs/
+
+# NuGet Packages
+*.nupkg
+**/packages/*
+
+# Build outputs
+*.dll
+*.exe
+*.pdb
+!TLDLP.sidekick.csproj
+
+# Publish outputs
+**/publish/
