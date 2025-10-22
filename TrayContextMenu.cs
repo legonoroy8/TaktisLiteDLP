@@ -355,23 +355,35 @@ namespace TaktisLiteDLP
                 // Show main window first, then open settings
                 _trayManager.ShowMainWindow();
                 
-                // Simulate settings button click on main window
+                // Simulate settings button click on main window with password protection
                 System.Windows.Application.Current.Dispatcher.BeginInvoke(new Action(() =>
                 {
                     try
                     {
-                        // Find and invoke the settings button click
+                        // Check if password is required to open settings (same as MainWindow.OpenSettings_Click)
+                        if (_settingsManager.CurrentSettings.RequirePasswordForSettings && _settingsManager.IsPasswordSet())
+                        {
+                            string operationDescription = "Open Taktis Lite DLP Settings";
+                            if (!PasswordPromptDialog.PromptForPassword(operationDescription, "Settings", _settingsManager, _mainWindow))
+                            {
+                                // Password verification failed - do not open settings
+                                _logger?.LogEvent("Settings access denied from tray - password verification failed", "TrayContextMenu");
+                                return;
+                            }
+                        }
+                        
+                        // Password verified or not required - open settings window
                         var settingsWindow = new SettingsWindow(_logger);
                         settingsWindow.Owner = _mainWindow;
                         settingsWindow.ShowDialog();
+                        
+                        _logger?.LogEvent("Settings opened successfully via tray menu", "TrayContextMenu");
                     }
                     catch (Exception ex)
                     {
                         _logger?.LogEvent($"Error opening settings from tray: {ex.Message}", "TrayContextMenu", LogLevel.Error);
                     }
                 }));
-                
-                _logger?.LogEvent("Settings opened via tray menu", "TrayContextMenu");
             }
             catch (Exception ex)
             {

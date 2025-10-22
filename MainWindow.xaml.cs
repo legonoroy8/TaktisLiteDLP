@@ -532,21 +532,55 @@ namespace TaktisLiteDLP
                 _sidekickProc = Process.Start(psi);
                 _logger?.LogEvent("Sidekick watchdog started successfully", "MainWindow");
                 
-                // Monitor sidekick and restart if it crashes
+                // Monitor sidekick and restart if it crashes or is terminated
                 _sidekickMonitor = new System.Timers.Timer(5000);
                 _sidekickMonitor.Elapsed += (s, e) =>
                 {
                     try
                     {
-                        if (_sidekickProc == null || _sidekickProc.HasExited)
+                        // Check if the current process reference is still valid and running
+                        bool needsRestart = false;
+                        
+                        if (_sidekickProc == null)
                         {
-                            _logger?.LogEvent("Sidekick watchdog stopped - restarting", "MainWindow", LogLevel.Warning);
+                            needsRestart = true;
+                        }
+                        else
+                        {
+                            try
+                            {
+                                // Accessing HasExited can throw if process was disposed or is invalid
+                                if (_sidekickProc.HasExited)
+                                {
+                                    needsRestart = true;
+                                    _logger?.LogEvent("Sidekick process exited - will restart", "MainWindow", LogLevel.Warning);
+                                }
+                            }
+                            catch (InvalidOperationException)
+                            {
+                                // Process reference is no longer valid (disposed or never started)
+                                needsRestart = true;
+                                _logger?.LogEvent("Sidekick process reference invalid - will restart", "MainWindow", LogLevel.Warning);
+                            }
+                        }
+                        
+                        if (needsRestart)
+                        {
+                            // Dispose old process reference if it exists
+                            if (_sidekickProc != null)
+                            {
+                                try { _sidekickProc.Dispose(); } catch { /* Ignore disposal errors */ }
+                            }
+                            
+                            // Start new sidekick instance and store the new process reference
+                            _logger?.LogEvent("Restarting sidekick watchdog", "MainWindow", LogLevel.Warning);
                             _sidekickProc = Process.Start(psi);
+                            _logger?.LogEvent("Sidekick watchdog restarted successfully", "MainWindow");
                         }
                     }
                     catch (Exception ex)
                     {
-                        _logger?.LogEvent($"Error restarting sidekick: {ex.Message}", "MainWindow", LogLevel.Error);
+                        _logger?.LogEvent($"Error in sidekick monitor: {ex.Message}", "MainWindow", LogLevel.Error);
                     }
                 };
                 _sidekickMonitor.Start();
