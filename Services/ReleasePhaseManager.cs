@@ -134,7 +134,7 @@ namespace TaktisLiteDLP.Services
             return new ReleasePhaseConfig
             {
                 Phase = ReleasePhase.Phase1,
-                Version = "1.0.4",
+                Version = "1.0.5",
                 EnableGoogleSheets = true,
                 EnableEmergencyFallback = false, // Only for emergencies
                 SupportEmail = "support@taktis.in",
