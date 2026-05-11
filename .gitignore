@@ -456,3 +456,6 @@ RELEASES
 appsettings.local.json
 config.local.json
 local.settings.json
+
+# Git worktrees
+.worktrees/
