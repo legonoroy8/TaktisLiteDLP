@@ -603,34 +603,57 @@ namespace TaktisLiteDLP
                 _sidekickMonitor?.Dispose();
                 _sidekickMonitor = null;
                 
-                // Signal sidekick to stop via exit event
-                var exitEventName = GetExitEventName();
+                // Only signal and write sentinel if a sidekick was actually running this session.
+                // This prevents telling a surviving sidekick (from a prior restart attempt) to
+                // exit when the main app crashed before it ever started its own sidekick instance.
+                bool sidekickWasRunning;
                 try
                 {
-                    using (var evt = new EventWaitHandle(false, EventResetMode.ManualReset, exitEventName))
+                    sidekickWasRunning = _sidekickProc != null ||
+                        Process.GetProcessesByName("TLDLP.sidekick")
+                               .Any(p => { try { return !p.HasExited; } catch { return false; } finally { p.Dispose(); } });
+                }
+                catch (Exception ex)
+                {
+                    _logger?.LogEvent($"Could not enumerate sidekick processes: {ex.Message}", "MainWindow", LogLevel.Warning);
+                    sidekickWasRunning = _sidekickProc != null;
+                }
+
+                if (sidekickWasRunning)
+                {
+                    // Signal sidekick to stop via exit event
+                    var exitEventName = GetExitEventName();
+                    try
                     {
-                        evt.Set();
+                        using (var evt = EventWaitHandle.OpenExisting(exitEventName))
+                        {
+                            evt.Set();
+                        }
+                    }
+                    catch (Exception evtEx)
+                    {
+                        _logger?.LogEvent($"Error signaling exit event: {evtEx.Message}", "MainWindow", LogLevel.Warning);
+                    }
+
+                    // Create clean shutdown sentinel file
+                    var sent = GetSentinelPath();
+                    try
+                    {
+                        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(sent)!);
+                        File.WriteAllText(sent, DateTime.UtcNow.ToString("o"));
+                    }
+                    catch (Exception fileEx)
+                    {
+                        _logger?.LogEvent($"Error creating sentinel file: {fileEx.Message}", "MainWindow", LogLevel.Warning);
                     }
                 }
-                catch (Exception evtEx)
+                else
                 {
-                    _logger?.LogEvent($"Error signaling exit event: {evtEx.Message}", "MainWindow", LogLevel.Warning);
-                }
-                
-                // Create clean shutdown sentinel file
-                var sent = GetSentinelPath();
-                try
-                {
-                    Directory.CreateDirectory(System.IO.Path.GetDirectoryName(sent)!);
-                    File.WriteAllText(sent, DateTime.UtcNow.ToString("o"));
-                }
-                catch (Exception fileEx)
-                {
-                    _logger?.LogEvent($"Error creating sentinel file: {fileEx.Message}", "MainWindow", LogLevel.Warning);
+                    _logger?.LogEvent("No sidekick was running this session — skipping exit signal and sentinel write", "MainWindow");
                 }
                 
                 // Dispose process reference
-                if (_sidekickProc != null && !_sidekickProc.HasExited)
+                if (_sidekickProc != null)
                 {
                     _sidekickProc.Dispose();
                     _sidekickProc = null;

@@ -23,6 +23,9 @@ namespace TaktisLiteDLP
         /// </summary>
         private static Mutex? _singleInstanceMutex;
         private const string MUTEX_NAME = "TaktisLiteDLP_SingleInstance_Mutex";
+        private volatile bool _shutdownInitiated;
+        private static readonly object _crashLogLock = new();
+        [ThreadStatic] private static bool _inWriteCrashLog;
         
         #endregion
         
@@ -45,7 +48,24 @@ namespace TaktisLiteDLP
         /// <param name="e">Startup event arguments</param>
         protected override void OnStartup(StartupEventArgs e)
         {
-            
+            // Wire up crash logging before anything else
+            AppDomain.CurrentDomain.UnhandledException += (s, ex) =>
+            {
+                var detail = ex.IsTerminating ? " [FATAL – process terminating]" : "";
+                WriteCrashLog((ex.ExceptionObject?.ToString() ?? "unknown fatal error") + detail, "AppDomain");
+            };
+            DispatcherUnhandledException += (s, ex) =>
+            {
+                WriteCrashLog(ex.Exception?.ToString() ?? "unknown dispatcher error", "Dispatcher");
+                ex.Handled = true;
+                if (!_shutdownInitiated) { _shutdownInitiated = true; Shutdown(1); }
+            };
+            TaskScheduler.UnobservedTaskException += (s, ex) =>
+            {
+                WriteCrashLog(ex.Exception?.ToString() ?? "unknown task error", "TaskScheduler");
+                ex.SetObserved();
+            };
+
             // Check for autorun argument before any other processing
             bool isAutorun = e.Args != null && e.Args.Any(arg => 
                 string.Equals(arg, "--autorun", StringComparison.OrdinalIgnoreCase));
@@ -83,9 +103,7 @@ namespace TaktisLiteDLP
             {
                 if (isAutorun)
                 {
-                    // During autorun, if setup isn't complete, just exit silently
-                    // This prevents setup dialogs from appearing during system startup
-                    System.Diagnostics.Debug.WriteLine("Setup not completed - exiting autorun silently");
+                    WriteCrashLog("Setup flag missing — autorun exited silently. Re-run setup or check: " + SetupCompletedFlagFile, "Setup");
                     Shutdown(0);
                     return;
                 }
@@ -242,6 +260,30 @@ namespace TaktisLiteDLP
             }
         }
         
+        /// <summary>
+        /// Appends a timestamped entry to %LOCALAPPDATA%\TLDLP\crash.log.
+        /// All errors are swallowed so this can be called from exception handlers safely.
+        /// </summary>
+        private static void WriteCrashLog(string message, string source)
+        {
+            if (_inWriteCrashLog) return;
+            _inWriteCrashLog = true;
+            try
+            {
+                var path = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "TLDLP", "crash.log");
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                lock (_crashLogLock)
+                {
+                    File.AppendAllText(path,
+                        $"[{DateTime.UtcNow:yyyy-MM-dd HH:mm:ss}] [{source}] {message}{Environment.NewLine}{Environment.NewLine}");
+                }
+            }
+            catch { }
+            finally { _inWriteCrashLog = false; }
+        }
+
         /// <summary>
         /// Application exit event handler
         /// Called when the application is shutting down
