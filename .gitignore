@@ -459,3 +459,5 @@ local.settings.json
 
 # Git worktrees
 .worktrees/
+# CodeGraph local index (per machine)
+.codegraph/
