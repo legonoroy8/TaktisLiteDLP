@@ -1,6 +1,8 @@
-# CLAUDE.md
+# TaktisLiteDLP
+> Mirror: `CLAUDE.md` ↔ `AGENTS.md` byte-identical. Edit both, same session, same commit.
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+Windows-only DLP desktop app · .NET 6 WPF + WinForms hybrid · win-x64 self-contained · Squirrel.Windows packaging + GitHub-releases auto-update.
+Deep dives: `docs/ARCHITECTURE.md` (monitoring components, COM/UIA adapters, persistence paths), `docs/BUILD_AND_DEPLOYMENT.md` (Squirrel + deploy runbook), `docs/archive/` (Phase-1 resilience history, 2025-10).
 
 ## Build Commands
 
@@ -40,26 +42,7 @@ The app runs as three cooperating executables:
 
 The sidekick uses a named mutex (`Local\TLDLP_SIDEKICK_{SID}`) and a named event (`Local\TLDLP_EXIT_{SID}`) scoped to the current user SID to prevent duplicate instances and coordinate shutdown.
 
-## Monitoring Components (MainWindow.xaml.cs fields)
-
-| Component | Class | Detects |
-|-----------|-------|---------|
-| Vault file activity | `VaultWatcher` | FileSystemWatcher on vault folder |
-| Clipboard | `ClipboardWatcher` | Clipboard reads/writes |
-| File open/access | `FileAccessInterceptor` | File access by external processes |
-| Delete + move | `FileSystemOperationDetector` | Unified replace for the older separate `FileSystemDeleteDetector` / `FileSystemMoveDetector` |
-| Drag-drop | `ProtectedFolderDragDetector` | Drag operations out of vault |
-| Upload dialogs | `UploadDialogMonitor` | OS file-picker dialogs triggered by browsers/apps |
-
-`MainWindow.xaml.cs` wires all these together and handles the authorization dialog flows (Allow Once, Allow Always, Deny).
-
-## COM Adapters and UIA
-
-**`ComAdapters/`** — Per-application resolvers that use COM automation to get the currently active document path from Office apps, Acrobat, Photoshop, LibreOffice, OneNote, and Visual Studio. All implement `IActiveDocPathResolver` and are registered in `ComAdapterRegistry`.
-
-**`Uia/UiaPathScraper.cs`** — UI Automation fallback for apps that don't support COM. Scrapes window title / dialog text to infer file paths.
-
-These are used by `FileAccessInterceptor` to determine what file an app is trying to access when a vault operation is intercepted.
+Monitoring component table + COM/UIA path resolution detail: `docs/ARCHITECTURE.md`.
 
 ## Serial Key Validation
 
@@ -73,14 +56,6 @@ Google Sheets API credentials (`service-credentials.json`) are embedded as a res
 
 **`service-credentials.json` must never be committed.** It is already in `.gitignore`.
 
-## Settings and Persistence
-
-- **App settings**: `SettingsManager` singleton → `%APPDATA%\TaktisLiteDLP\settings.json`
-- **Release phase config**: `ReleasePhaseManager` → `release-phase-config.json` next to the exe
-- **App logs**: `%APPDATA%\TaktisLiteDLP\Logs\`
-- **Sidekick watchdog log**: `%LOCALAPPDATA%\TLDLP\watchdog.log`
-- **Squirrel update log**: `%LOCALAPPDATA%\TaktisLiteDLP\SquirrelSetup.log`
-
 ## Auto-Update System
 
 `SimpleUpdateChecker` polls `https://api.github.com/repos/legonoroy8/TaktisLiteDLP/releases/latest`. `UpdateManager` handles download and install via Squirrel.Windows delta packages. Squirrel build produces `Setup.exe` + `.nupkg` delta files in `Releases/v{version}/`.
@@ -91,3 +66,9 @@ Google Sheets API credentials (`service-credentials.json`) are embedded as a res
 - **Windows-only** — WPF + WinForms hybrid, win-x64 self-contained. Do not introduce cross-platform abstractions.
 - **Sidekick must be self-contained** — It must run without any installed .NET runtime. Its `.csproj` sets `SelfContained=true` and `PublishSingleFile=true`.
 - **No NTFS permission changes** — Monitoring uses `FileSystemWatcher` and hooks, not ACL modifications on the vault.
+
+## Git
+
+- Branch `main` (renamed from `master` 2026-10-14). `backup` branch on origin = manual pull after successful dev (global rule) — never push it from a pass.
+- Pathspec-only commits (P-42); msg caveman ultra; push to origin (GitHub `legonoroy8/TaktisLiteDLP`) only on Roy OK per push.
+- Settings/persistence paths, logs locations: `docs/ARCHITECTURE.md` §Persistence.
